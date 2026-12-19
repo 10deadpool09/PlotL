@@ -1,10 +1,16 @@
-"""Application entry point: python -m plotl [files...]"""
+"""Application entry point.
+
+python -m plotl [files...]               open data files or a .plotl project
+python -m plotl --run script.py [files]  run a script without any window
+"""
 
 import sys
 import traceback
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from plotl import plugins, project
 from plotl.ui.main_window import MainWindow
 
 
@@ -17,14 +23,41 @@ def _show_error(kind, value, trace):
     box.exec()
 
 
+def run_script(script: str, files: list[str]) -> None:
+    """Headless batch mode: the script sees ``plotl``, ``np`` and ``files``."""
+    import numpy as np
+
+    from plotl.api import Api, Workspace
+
+    for error in plugins.load().errors:
+        print(error, file=sys.stderr)
+    source = Path(script).read_text(encoding="utf-8-sig")
+    exec(compile(source, script, "exec"),
+         {"plotl": Api(Workspace()), "np": np, "files": files, "__name__": "__main__"})
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--run":
+        if len(sys.argv) < 3:
+            sys.exit("usage: python -m plotl --run script.py [files...]")
+        run_script(sys.argv[2], sys.argv[3:])
+        return
     app = QApplication(sys.argv)
     app.setApplicationName("PlotL")
     sys.excepthook = _show_error
-    window = MainWindow()
+    loaded = plugins.load()
+    window = MainWindow(loaded)
     window.show()
-    for path in app.arguments()[1:]:
-        window.import_path(path)
-    if not window.sheet_windows():
+    paths = app.arguments()[1:]
+    projects = [p for p in paths if p.lower().endswith(project.SUFFIX)]
+    if projects:
+        window.open_project(projects[0])
+    for path in paths:
+        if path not in projects:
+            window.import_path(path)
+    if not paths:
         window.new_worksheet()
+        window.mark_saved()  # an untouched blank sheet is nothing to save
+    if loaded.errors:
+        window.error("Some plugins could not be loaded:\n\n" + "\n".join(loaded.errors))
     sys.exit(app.exec())

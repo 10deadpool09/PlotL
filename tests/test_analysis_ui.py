@@ -72,5 +72,5 @@ def test_fit_dialog_every_model_and_output_windows(app, tmp_path, monkeypatch):
     assert window.dirty and len(window.mdi.subWindowList()) == 4
     for sub in window.mdi.subWindowList():
         sub.close()
-    window.dirty = False
+    window.mark_saved()
     window.close()

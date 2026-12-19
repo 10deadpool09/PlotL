@@ -1,15 +1,18 @@
-"""Main window: an MDI workspace holding worksheet and graph windows."""
+"""Main window: an MDI workspace holding worksheet, graph and report windows."""
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QFontDatabase, QKeySequence
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QFontDatabase, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QInputDialog, QMainWindow, QMdiArea, QMdiSubWindow, QMessageBox, QPlainTextEdit,
+    QDockWidget, QFileDialog, QInputDialog, QMainWindow, QMdiArea, QMdiSubWindow, QMessageBox,
+    QPlainTextEdit,
 )
 
+from plotl import plugins, project
 from plotl.analysis import Output
 from plotl.analysis.operations import OPERATIONS
+from plotl.api import Api
 from plotl.config import Settings
 from plotl.core import importers
 from plotl.core.worksheet import Worksheet
@@ -17,52 +20,144 @@ from plotl.plotting import export, themes
 from plotl.plotting.interactive import PlotCanvas
 from plotl.plotting.spec import PlotSpec, double_y, series_from_selection, stacked
 from plotl.ui.analysis_dialogs import FitDialog, OperationDialog
+from plotl.ui.batch_dialog import BatchDialog
+from plotl.ui.console import Console
 from plotl.ui.dialogs import ColumnDialog, ExportDialog, ImportDialog
 from plotl.ui.plot_dialog import PlotDialog
 from plotl.ui.worksheet_view import WorksheetView
 
 _FILE_FILTER = ("Data files (*.csv *.txt *.dat *.tsv *.asc *.xlsx *.xlsm *.json);;"
                 "All files (*)")
+_PROJECT_FILTER = f"PlotL project (*{project.SUFFIX})"
 
 
 class _SubWindow(QMdiSubWindow):
-    def __init__(self, widget, title, can_close=None):
+    def __init__(self, widget, title, on_closed):
         super().__init__()
-        self.can_close = can_close
+        self.on_closed = on_closed
+        self.closed = False
         self.setWidget(widget)
         self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
     def closeEvent(self, event):
-        if self.can_close and not self.can_close(self.widget()):
-            event.ignore()
-            return
+        self.closed = True
         widget = self.widget()
-        if isinstance(widget, QPlainTextEdit):  # a report: nothing to disconnect
-            super().closeEvent(event)
-            return
-        sheets = ([widget.sheet] if isinstance(widget, WorksheetView)
-                  else widget.spec.sheets())
-        callback = (widget.model().refresh if isinstance(widget, WorksheetView)
-                    else widget.redraw)
-        for sheet in sheets:  # stop updating a window that is going away
-            sheet.unsubscribe(callback)
+        if isinstance(widget, WorksheetView):
+            widget.sheet.unsubscribe(widget.model().refresh)
+        elif isinstance(widget, PlotCanvas):
+            for sheet in widget.spec.sheets():
+                sheet.unsubscribe(widget.redraw)
         super().closeEvent(event)
+        self.on_closed()
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, loaded_plugins: plugins.PluginAPI | None = None):
         super().__init__()
         self.settings = Settings.load()
-        self.dirty = False  # unsaved worksheet data
+        self.plugins = loaded_plugins or plugins.PluginAPI()
+        self.api = Api(self)
+        self.path: Path | None = None  # current project file
         self._sheet_count = 0
         self._graph_count = 0
+        self._restoring = False
+        self._pending = False
         self.mdi = QMdiArea()
         self.setCentralWidget(self.mdi)
-        self.setWindowTitle("PlotL")
         self.resize(1200, 800)
+
+        self.console = Console(self.api)
+        self.console.ran.connect(self.schedule_commit)
+        self.console_dock = QDockWidget("Python console", self)
+        self.console_dock.setWidget(self.console)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.console_dock)
+        self.console_dock.hide()
+
+        self.history = project.History(project.capture(self.project()))
+        self.saved = self.history.current
         self._build_menus()
+        self._update_title()
         self.statusBar().showMessage("Ready")
+
+    # ---- document, undo, redo ----------------------------------------
+    def _windows(self, kind) -> list:
+        return [w for w in self.mdi.subWindowList() if not w.closed and isinstance(w.widget(), kind)]
+
+    def project(self) -> project.Project:
+        return project.Project(
+            [w.widget().sheet for w in self._windows(WorksheetView)],
+            [w.widget().graph for w in self._windows(PlotCanvas)],
+            [w.widget().report for w in self._windows(QPlainTextEdit)])
+
+    def schedule_commit(self):
+        """Record an undo step once the current action has finished."""
+        if not self._restoring and not self._pending:
+            self._pending = True
+            QTimer.singleShot(0, self.commit)
+
+    def commit(self):
+        self._pending = False
+        if not self._restoring and self.history.record(
+                project.capture(self.project(), self.history.current)):
+            self._update_title()
+
+    def undo(self):
+        self.commit()  # anything not yet recorded
+        if snapshot := self.history.undo():
+            self._restore(snapshot)
+
+    def redo(self):
+        self.commit()
+        if snapshot := self.history.redo():
+            self._restore(snapshot)
+
+    def _restore(self, snapshot: project.Snapshot):
+        self._restoring = True
+        try:
+            wanted = {
+                WorksheetView: ("sheet", {s for s, shown, _ in snapshot.sheets if shown}),
+                PlotCanvas: ("graph", {g for g, _ in snapshot.graphs}),
+                QPlainTextEdit: ("report", set(snapshot.reports)),
+            }
+            for kind, (attribute, keep) in wanted.items():
+                for window in self._windows(kind):
+                    if getattr(window.widget(), attribute) not in keep:
+                        window.close()
+            for graph, spec in snapshot.graphs:
+                graph.spec.__dict__.update(spec.clone().__dict__)
+            for sheet, _, state in snapshot.sheets:
+                project.restore_sheet(sheet, state)
+            current = self.project()
+            for sheet, shown, _ in snapshot.sheets:
+                if shown and sheet not in current.sheets:
+                    self._open_sheet(sheet)
+            for graph, _ in snapshot.graphs:
+                if graph not in current.graphs:
+                    self._open_graph(graph)
+            for report in snapshot.reports:
+                if report not in current.reports:
+                    self._open_report(report)
+            for window in self._windows(PlotCanvas):
+                window.widget().redraw()
+        finally:
+            self._restoring = False
+        self._update_title()
+
+    @property
+    def dirty(self) -> bool:
+        self.commit()
+        return not project.same(self.history.current, self.saved)
+
+    def mark_saved(self):
+        self.commit()
+        self.saved = self.history.current
+        self._update_title()
+
+    def _update_title(self):
+        name = self.path.name if self.path else "Untitled"
+        star = "" if project.same(self.history.current, self.saved) else " *"
+        self.setWindowTitle(f"{name}{star} - PlotL")
 
     # ---- menus --------------------------------------------------------
     def _action(self, menu, text, slot, shortcut=None) -> QAction:
@@ -75,12 +170,25 @@ class MainWindow(QMainWindow):
     def _build_menus(self):
         bar = self.menuBar()
         file = bar.addMenu("&File")
+        self._action(file, "New project", self.new_project, "Ctrl+Shift+N")
+        self._action(file, "Open project...", self.open_dialog, "Ctrl+Shift+O")
+        self._action(file, "Save project", self.save_project, "Ctrl+S")
+        self._action(file, "Save project as...", self.save_project_as, "Ctrl+Shift+S")
+        file.addSeparator()
         self._action(file, "New worksheet", self.new_worksheet, "Ctrl+N")
         self._action(file, "Import data...", self.import_dialog, "Ctrl+O")
-        self._action(file, "Save worksheet as CSV...", self.save_csv, "Ctrl+S")
+        self._action(file, "Save worksheet as CSV...", self.save_csv)
         self._action(file, "Export figure...", self.export_figure, "Ctrl+E")
+        self._action(file, "Save report...", self.save_report)
+        file.addSeparator()
+        self._action(file, "Run script...", self.run_script)
+        self._action(file, "Batch processing...", self.batch)
         file.addSeparator()
         self._action(file, "Exit", self.close, "Ctrl+Q")
+
+        edit = bar.addMenu("&Edit")
+        self._action(edit, "Undo", self.undo, "Ctrl+Z")
+        self._action(edit, "Redo", self.redo, "Ctrl+Y")
 
         column = bar.addMenu("&Column")
         self.column_actions = [
@@ -121,13 +229,23 @@ class MainWindow(QMainWindow):
         analysis = bar.addMenu("&Analysis")
         self._action(analysis, "Curve fit...", self.fit, "Ctrl+F")
         analysis.addSeparator()
-        signal_menu = analysis.addMenu("Signal processing")
-        statistics_menu = analysis.addMenu("Statistics")
+        groups = {"signal": analysis.addMenu("Signal processing"),
+                  "statistics": analysis.addMenu("Statistics")}
         for name, op in OPERATIONS.items():
-            menu = signal_menu if op.group == "signal" else statistics_menu
-            self._action(menu, f"{name}...", lambda name=name: self.run_operation(name))
-        self._action(file, "Save report...", self.save_report)
-        file.insertAction(file.actions()[-4], file.actions()[-1])
+            if op.group not in groups:
+                groups[op.group] = analysis.addMenu(op.group.title())
+            self._action(groups[op.group], f"{name}...",
+                         lambda name=name: self.run_operation(name))
+
+        tools = bar.addMenu("&Tools")
+        console = self.console_dock.toggleViewAction()
+        console.setShortcut(QKeySequence("F12"))
+        tools.addAction(console)
+        self._action(tools, "Open plugins folder", self.open_plugins_folder)
+        if self.plugins.menu_actions:
+            tools.addSeparator()
+        for text, callback in self.plugins.menu_actions:
+            self._action(tools, text, lambda callback=callback: self.run_plugin(callback))
 
         window = bar.addMenu("&Window")
         self._action(window, "Tile", self.mdi.tileSubWindows)
@@ -135,7 +253,7 @@ class MainWindow(QMainWindow):
 
     # ---- windows ------------------------------------------------------
     def sheet_windows(self) -> list[QMdiSubWindow]:
-        return [w for w in self.mdi.subWindowList() if isinstance(w.widget(), WorksheetView)]
+        return self._windows(WorksheetView)
 
     def _show(self, window: QMdiSubWindow, width: int, height: int):
         self.mdi.addSubWindow(window)
@@ -144,21 +262,33 @@ class MainWindow(QMainWindow):
         self.mdi.setActiveSubWindow(window)
 
     def add_sheet(self, sheet: Worksheet) -> WorksheetView:
-        taken = {w.widget().sheet.name for w in self.sheet_windows()}
+        taken = {w.widget().sheet.name for w in self._windows(WorksheetView)}
         base, n = sheet.name, 2
         while sheet.name in taken:
             sheet.name, n = f"{base} ({n})", n + 1
+        view = self._open_sheet(sheet)
+        self.schedule_commit()
+        return view
+
+    def _open_sheet(self, sheet: Worksheet) -> WorksheetView:
         view = WorksheetView(sheet, self.error, self.data_actions + self.column_actions)
-        sheet.subscribe(self._mark_dirty)
-        self._show(_SubWindow(view, sheet.name, self._confirm_close_sheet), 620, 520)
+        sheet.unsubscribe(self.schedule_commit)  # never subscribe twice
+        sheet.subscribe(self.schedule_commit)
+        self._show(_SubWindow(view, sheet.name, self.schedule_commit), 620, 520)
         return view
 
     def add_graph(self, spec: PlotSpec) -> PlotCanvas:
         self._graph_count += 1
-        canvas = PlotCanvas(spec)
-        for sheet in spec.sheets():
+        canvas = self._open_graph(project.Graph(f"Graph{self._graph_count}", spec))
+        self.schedule_commit()
+        return canvas
+
+    def _open_graph(self, graph: project.Graph) -> PlotCanvas:
+        canvas = PlotCanvas(graph.spec)
+        canvas.graph = graph
+        for sheet in graph.spec.sheets():
             sheet.subscribe(canvas.redraw)
-        self._show(_SubWindow(canvas, f"Graph{self._graph_count}"), 640, 480)
+        self._show(_SubWindow(canvas, graph.title, self.schedule_commit), 640, 480)
         return canvas
 
     def _active(self, kind):
@@ -182,10 +312,125 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 8000)
         QMessageBox.warning(self, "PlotL", message)
 
-    def _mark_dirty(self):
-        self.dirty = True
+    # ---- project files ------------------------------------------------
+    def _may_discard(self) -> bool:
+        """Offer to save unsaved work. False means: stop what you were doing."""
+        if not self.dirty:
+            return True
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(
+            self, "PlotL", "Save the changes to this project first?",
+            buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save)
+        if answer == buttons.Cancel:
+            return False
+        return self.save_project() if answer == buttons.Save else True
 
-    # ---- file ---------------------------------------------------------
+    def _load(self, document: project.Project, path: Path | None):
+        """Replace everything in the window; undo starts afresh."""
+        self._restoring = True
+        try:
+            for window in self.mdi.subWindowList():
+                window.close()
+            for sheet in document.sheets:
+                self._open_sheet(sheet)
+            for graph in document.graphs:
+                self._open_graph(graph)
+            for report in document.reports:
+                self._open_report(report)
+            self.mdi.tileSubWindows()
+        finally:
+            self._restoring = False
+        self.path = path
+        numbers = [int(g.title[5:]) for g in document.graphs if g.title[5:].isdigit()]
+        self._graph_count = max(numbers, default=0)
+        self._sheet_count = len(document.sheets)
+        self.history = project.History(project.capture(self.project()))
+        self.saved = self.history.current
+        self._update_title()
+
+    def new_project(self):
+        if self._may_discard():
+            self._load(project.Project(), None)
+            self.new_worksheet()
+            self.mark_saved()
+
+    def open_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open project", self.settings.last_dir, _PROJECT_FILTER)
+        if path and self._may_discard():
+            self.open_project(path)
+
+    def open_project(self, path) -> bool:
+        path = Path(path)
+        try:
+            document = project.load(path)
+        except (OSError, ValueError) as exc:
+            self.error(f"Could not open {path.name}: {exc}")
+            return False
+        self._load(document, path)
+        self.settings.last_dir = str(path.parent)
+        return True
+
+    def save_project(self) -> bool:
+        if self.path is None:
+            return self.save_project_as()
+        try:
+            project.save(self.project(), self.path)
+        except (OSError, ValueError) as exc:
+            self.error(f"Could not save: {exc}")
+            return False
+        self.mark_saved()
+        self.statusBar().showMessage(f"Saved {self.path}", 8000)
+        return True
+
+    def save_project_as(self) -> bool:
+        path, _ = self._ask_save_path("Save project", "project" + project.SUFFIX, _PROJECT_FILTER)
+        if not path:
+            return False
+        if not path.lower().endswith(project.SUFFIX):
+            path += project.SUFFIX
+        previous, self.path = self.path, Path(path)
+        if not self.save_project():
+            self.path = previous
+            return False
+        return True
+
+    # ---- scripts, plugins, batch --------------------------------------
+    def run_script(self, path: str | None = None):
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Run script", self.settings.last_dir, "Python (*.py)")
+        if not path:
+            return
+        try:
+            source = Path(path).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            self.error(f"Could not read the script: {exc}")
+            return
+        self.console_dock.show()
+        self.console.write(f">>> # running {path}")
+        self.console.run(source, path, echo=False)
+
+    def run_plugin(self, callback):
+        try:
+            callback(self.api)
+        except Exception as exc:  # third-party code
+            self.error(f"Plugin failed: {exc}")
+        self.schedule_commit()
+
+    def open_plugins_folder(self):
+        folder = plugins.plugins_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def batch(self):
+        canvas = self._active(PlotCanvas)
+        template = canvas.spec if canvas and len(canvas.spec.sheets()) == 1 else None
+        dialog = BatchDialog(template, self.settings, _FILE_FILTER, self)
+        if dialog.exec():
+            self.show_output(dialog.output)
+
+    # ---- data files ---------------------------------------------------
     def new_worksheet(self):
         self._sheet_count += 1
         self.add_sheet(Worksheet.blank(f"Sheet{self._sheet_count}"))
@@ -232,7 +477,6 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self.error(f"Could not save: {exc}")
             return
-        self.dirty = False
         self.statusBar().showMessage(f"Saved {path}", 8000)
 
     def export_figure(self):
@@ -287,12 +531,9 @@ class MainWindow(QMainWindow):
         names = view.selected_columns() if view else []
         if not names:
             return
-        answer = QMessageBox.question(
-            self, "Delete columns", f"Delete column(s) {', '.join(names)}? This cannot be undone.")
-        if answer == QMessageBox.StandardButton.Yes:
-            with view.sheet.batch():
-                for name in names:
-                    view.sheet.remove_column(name)
+        with view.sheet.batch():
+            for name in names:
+                view.sheet.remove_column(name)
 
     def sort(self, ascending: bool):
         view = self.active_sheet_view()
@@ -356,7 +597,7 @@ class MainWindow(QMainWindow):
         self.add_graph(spec)
 
     def graphs(self) -> list[PlotCanvas]:
-        return [w.widget() for w in self.mdi.subWindowList() if isinstance(w.widget(), PlotCanvas)]
+        return [w.widget() for w in self._windows(PlotCanvas)]
 
     def merge_graphs(self):
         graphs = self.graphs()
@@ -373,6 +614,7 @@ class MainWindow(QMainWindow):
         canvas = self.active_graph()
         if canvas and PlotDialog(canvas.spec, self).exec():
             canvas.redraw()
+            self.schedule_commit()
 
     def save_template(self):
         canvas = self.active_graph()
@@ -403,6 +645,7 @@ class MainWindow(QMainWindow):
             self.error(f"Could not read the template: {exc}")
             return
         canvas.redraw()
+        self.schedule_commit()
 
     def reset_zoom(self):
         if canvas := self.active_graph():
@@ -433,18 +676,22 @@ class MainWindow(QMainWindow):
         """Open the result sheet, graph and report of an analysis."""
         if output.sheet is not None:
             self.add_sheet(output.sheet)
-            self.dirty = True
         if output.plot is not None:
             self.add_graph(output.plot)
         self.add_report(output.title, output.report)
 
     def add_report(self, title: str, text: str) -> QPlainTextEdit:
-        box = QPlainTextEdit(text)
+        box = self._open_report(project.Report(title, text))
+        self.schedule_commit()
+        return box
+
+    def _open_report(self, report: project.Report) -> QPlainTextEdit:
+        box = QPlainTextEdit(report.text)
+        box.report = report
         box.setReadOnly(True)
         box.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        box.setFont(font)
-        self._show(_SubWindow(box, title), 640, 380)
+        box.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self._show(_SubWindow(box, report.title, self.schedule_commit), 640, 380)
         return box
 
     def save_report(self):
@@ -461,21 +708,9 @@ class MainWindow(QMainWindow):
             self.error(f"Could not save: {exc}")
 
     # ---- closing ------------------------------------------------------
-    def _confirm(self, message: str) -> bool:
-        return QMessageBox.question(self, "PlotL", message) == QMessageBox.StandardButton.Yes
-
-    def _confirm_close_sheet(self, view) -> bool:
-        if not self.dirty or self._closing:
-            return True
-        return self._confirm(f"Close {view.sheet.name}? Data not saved as CSV will be lost.")
-
-    _closing = False
-
     def closeEvent(self, event):
-        if self.dirty and not self._confirm(
-                "Quit PlotL? Changes not saved as CSV will be lost."):
+        if not self._may_discard():
             event.ignore()
             return
-        self._closing = True
         self.settings.save()
         super().closeEvent(event)

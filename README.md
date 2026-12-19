@@ -40,14 +40,29 @@ Run the tests with `python -m pytest`.
   data changes. All analyses skip masked and filtered-out points.
 - **Export** (Ctrl+E, with a graph active): PNG, SVG or PDF at a chosen size.
 
-Projects cannot be saved yet: graphs are lost on exit. Keep worksheet data with
-File > Save worksheet as CSV. There is no undo yet.
+## Projects, undo, scripting
+
+- **Projects** (Ctrl+S, Ctrl+Shift+O): a `.plotl` file keeps worksheets, graphs and reports.
+  It holds data and settings only; opening one never runs code.
+- **Undo/redo** (Ctrl+Z, Ctrl+Y): edits, plot settings, scripts, and closed windows, up to
+  100 steps. History is not saved in the project.
+- **Python console** (F12): `plotl` is the scripting interface, for example
+  `plotl.fit(plotl.sheet(), "A", "B", "Gaussian")`. File > Run script runs a file the same way.
+- **Without a window**: `python -m plotl --run script.py files...`
+  (see `examples/batch_script.py`).
+- **Batch** (File > Batch processing): fit many files into one summary table, and/or export
+  the active graph's figure for each file. Columns are matched by letter.
+- **Plugins**: `.py` files in `%APPDATA%\PlotL\plugins` (Tools > Open plugins folder), loaded
+  at start. A plugin can add formula functions, fit models, signal operations and menu
+  entries (see `examples/plugins/`). Plugins have full access to your computer, so only
+  install ones you trust.
 
 ## Layout
 
     plotl/core/      data model, formulas, import (no Qt)
     plotl/plotting/  plot spec, screen renderer, export renderer
     plotl/analysis/  fitting, signal processing, statistics (no Qt)
+    plotl/*.py       projects and undo, scripting API, plugins, batch
     plotl/ui/        Qt windows and dialogs
     tests/
 
@@ -59,5 +74,5 @@ File > Save worksheet as CSV. There is no undo yet.
 - [x] 4. Other plot types (bar, histogram, box, area, heatmap, contour), error bars,
       dual Y, multi-panel, annotations, templates
 - [x] 5. Fitting, signal processing, statistics
-- [ ] 6. Project files, undo/redo, scripting console, plugins, batch
+- [x] 6. Project files, undo/redo, scripting console, plugins, batch
 - [ ] 7. OLE stage 1, then stage 2
