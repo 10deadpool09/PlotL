@@ -11,10 +11,11 @@ from PySide6.QtWidgets import (
 from plotl.config import Settings
 from plotl.core import importers
 from plotl.core.worksheet import Worksheet
-from plotl.plotting import export
+from plotl.plotting import export, themes
 from plotl.plotting.interactive import PlotCanvas
-from plotl.plotting.spec import STYLES, PlotSpec, series_from_selection
-from plotl.ui.dialogs import ColumnDialog, ExportDialog, ImportDialog, PlotDialog
+from plotl.plotting.spec import PlotSpec, double_y, series_from_selection, stacked
+from plotl.ui.dialogs import ColumnDialog, ExportDialog, ImportDialog
+from plotl.ui.plot_dialog import PlotDialog
 from plotl.ui.worksheet_view import WorksheetView
 
 _FILE_FILTER = ("Data files (*.csv *.txt *.dat *.tsv *.asc *.xlsx *.xlsm *.json);;"
@@ -35,7 +36,7 @@ class _SubWindow(QMdiSubWindow):
             return
         widget = self.widget()
         sheets = ([widget.sheet] if isinstance(widget, WorksheetView)
-                  else {s.sheet for s in widget.spec.series})
+                  else widget.spec.sheets())
         callback = (widget.model().refresh if isinstance(widget, WorksheetView)
                     else widget.redraw)
         for sheet in sheets:  # stop updating a window that is going away
@@ -93,11 +94,22 @@ class MainWindow(QMainWindow):
         self._action(data, "Set number of rows...", self.set_rows)
 
         plot = bar.addMenu("&Plot")
-        for style, text in zip(STYLES, ("Line", "Scatter", "Line + symbol")):
+        for style, text in (("line", "Line"), ("scatter", "Scatter"),
+                            ("line+symbol", "Line + symbol"), ("bar", "Bar"), ("area", "Area"),
+                            ("histogram", "Histogram"), ("box", "Box"),
+                            ("heatmap", "Heatmap"), ("contour", "Contour")):
             self.column_actions.append(
                 self._action(plot, text, lambda style=style: self.plot(style)))
         plot.addSeparator()
-        self._action(plot, "Plot properties...", self.plot_properties)
+        self.column_actions += [
+            self._action(plot, "Double Y axis", lambda: self.plot("line", "double_y")),
+            self._action(plot, "Stacked panels", lambda: self.plot("line", "stacked")),
+        ]
+        self._action(plot, "Merge all graphs into panels...", self.merge_graphs)
+        plot.addSeparator()
+        self._action(plot, "Plot properties...", self.plot_properties, "F6")
+        self._action(plot, "Save style as template...", self.save_template)
+        self._action(plot, "Apply template...", self.apply_template)
         self._action(plot, "Reset zoom", self.reset_zoom, "Ctrl+R")
 
         window = bar.addMenu("&Window")
@@ -127,7 +139,7 @@ class MainWindow(QMainWindow):
     def add_graph(self, spec: PlotSpec) -> PlotCanvas:
         self._graph_count += 1
         canvas = PlotCanvas(spec)
-        for sheet in {s.sheet for s in spec.series}:
+        for sheet in spec.sheets():
             sheet.subscribe(canvas.redraw)
         self._show(_SubWindow(canvas, f"Graph{self._graph_count}"), 640, 480)
         return canvas
@@ -303,7 +315,7 @@ class MainWindow(QMainWindow):
             view.sheet.set_n_rows(n)
 
     # ---- plot ---------------------------------------------------------
-    def plot(self, style: str):
+    def plot(self, style: str, layout: str = ""):
         view = self.active_sheet_view()
         if not view:
             return
@@ -311,18 +323,73 @@ class MainWindow(QMainWindow):
         selected = view.selected_columns() if len(view.selected_cells()) > 1 else []
         series = series_from_selection(view.sheet, selected, style)
         if not series:
-            self.error("Nothing to plot: select at least one numeric Y column")
+            self.error("Nothing to plot. Select numeric Y columns (a map needs X, Y and Z "
+                       "columns, or two or more Y columns).")
             return
-        self.add_graph(PlotSpec(series))
+        if layout and len(series) < 2:
+            self.error("Select at least two Y columns")
+            return
+        if layout == "stacked":
+            spec = stacked(series)
+        else:
+            spec = PlotSpec.single(double_y(series) if layout == "double_y" else series,
+                                   legend=style not in ("box", "heatmap", "contour"),
+                                   legend_position="upper center" if layout == "double_y"
+                                   else "upper right")
+        self.add_graph(spec)
+
+    def graphs(self) -> list[PlotCanvas]:
+        return [w.widget() for w in self.mdi.subWindowList() if isinstance(w.widget(), PlotCanvas)]
+
+    def merge_graphs(self):
+        graphs = self.graphs()
+        if len(graphs) < 2:
+            self.error("Open at least two graphs to merge")
+            return
+        columns, ok = QInputDialog.getInt(self, "Merge graphs", "Panels per row:", 1, 1, 8)
+        if ok:
+            panels = [p for canvas in graphs for p in canvas.spec.clone().panels]
+            self.add_graph(PlotSpec(panels, columns, graphs[0].spec.theme,
+                                    graphs[0].spec.font_family))
 
     def plot_properties(self):
         canvas = self.active_graph()
         if canvas and PlotDialog(canvas.spec, self).exec():
             canvas.redraw()
 
+    def save_template(self):
+        canvas = self.active_graph()
+        if not canvas:
+            return
+        name, ok = QInputDialog.getText(self, "Save template", "Template name:")
+        if not ok:
+            return
+        try:
+            themes.save_template(canvas.spec, name)
+        except (OSError, ValueError) as exc:
+            self.error(f"Could not save the template: {exc}")
+
+    def apply_template(self):
+        canvas = self.active_graph()
+        if not canvas:
+            return
+        names = themes.list_templates()
+        if not names:
+            self.error("No templates yet. Use Plot > Save style as template first.")
+            return
+        name, ok = QInputDialog.getItem(self, "Apply template", "Template:", names, 0, False)
+        if not ok:
+            return
+        try:
+            themes.apply_template(canvas.spec, themes.load_template(name))
+        except (OSError, ValueError, AttributeError) as exc:
+            self.error(f"Could not read the template: {exc}")
+            return
+        canvas.redraw()
+
     def reset_zoom(self):
         if canvas := self.active_graph():
-            canvas.plotItem.enableAutoRange()
+            canvas.reset_zoom()
 
     # ---- closing ------------------------------------------------------
     def _confirm(self, message: str) -> bool:

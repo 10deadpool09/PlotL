@@ -18,8 +18,16 @@ Run the tests with `python -m pytest`.
 - **Columns** (F4 or right-click a header): long name, unit, X/Y role, type, formula.
   Formulas use column letters and `i` (row number), e.g. `B / max(B)`.
 - **Data**: mask cells (Ctrl+M), filter rows (`B > 0 and A < 10`), sort by the current column.
-- **Plot**: select columns, then Plot > Line / Scatter / Line + symbol. Each Y uses the
-  nearest X column to its left. Graphs follow edits to the data.
+- **Plot**: select columns, then pick a type in the Plot menu: line, scatter, line + symbol,
+  bar, area, histogram, box, heatmap, contour. Each Y uses the nearest X column to its
+  left. Graphs follow edits to the data.
+  - *Error bars*: set a column to "Y error" or "X error"; it attaches to the Y on its left.
+  - *Heatmap/contour*: either X, Y and Z columns (set one to "Z"), or two or more Y
+    columns treated as the rows of a matrix.
+  - *Layouts*: Double Y axis, Stacked panels, or Merge all graphs into panels.
+- **Plot properties** (F6): titles, labels, ranges, log axes, legend, series style,
+  annotations, theme, font and panels per row.
+- **Templates**: save a graph's style and apply it to another graph.
 - **Export** (Ctrl+E, with a graph active): PNG, SVG or PDF at a chosen size.
 
 Projects cannot be saved yet: graphs are lost on exit. Keep worksheet data with
@@ -37,7 +45,7 @@ File > Save worksheet as CSV. There is no undo yet.
 - [x] 1. Project skeleton
 - [x] 2. Worksheet grid and import
 - [x] 3. Line/scatter plotting, PNG/SVG/PDF export
-- [ ] 4. Other plot types (bar, histogram, box, area, heatmap, contour), error bars,
+- [x] 4. Other plot types (bar, histogram, box, area, heatmap, contour), error bars,
       dual Y, multi-panel, annotations, templates
 - [ ] 5. Fitting, signal processing, statistics
 - [ ] 6. Project files, undo/redo, scripting console, plugins, batch

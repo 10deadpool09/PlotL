@@ -10,9 +10,10 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from plotl.core import values  # noqa: E402
 from plotl.core.worksheet import Worksheet  # noqa: E402
 from plotl.plotting import export  # noqa: E402
-from plotl.plotting.spec import PlotSpec, resolve, series_from_selection  # noqa: E402
-from plotl.ui.dialogs import ColumnDialog, ImportDialog, PlotDialog  # noqa: E402
+from plotl.plotting.spec import PlotSpec, resolve_panel, series_from_selection  # noqa: E402
+from plotl.ui.dialogs import ColumnDialog, ImportDialog  # noqa: E402
 from plotl.ui.main_window import MainWindow  # noqa: E402
+from plotl.ui.plot_dialog import PlotDialog  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -29,19 +30,19 @@ def make_sheet():
 
 def test_resolve_applies_mask_and_filter():
     s = make_sheet()
-    spec = PlotSpec(series_from_selection(s, [], "line"))
-    assert resolve(spec).x_label == "t (s)"
+    panel = PlotSpec.single(series_from_selection(s, [], "line")).panels[0]
+    assert resolve_panel(panel).x_label == "t (s)"
     s.set_mask([(0, "B")], True)
     s.set_filter("A < 4")
-    trace = resolve(spec).traces[0]
+    trace = resolve_panel(panel).traces[0]
     assert trace.x.tolist() == [2, 3] and np.isnan(trace.y[0])
     s.remove_column("B")
-    assert resolve(spec).traces == []
+    assert resolve_panel(panel).traces == []
 
 
 @pytest.mark.parametrize("fmt, magic", [("png", b"\x89PNG"), ("svg", b"<?xml"), ("pdf", b"%PDF")])
 def test_export(tmp_path, fmt, magic):
-    spec = PlotSpec(series_from_selection(make_sheet(), [], "line+symbol"), y_log=True)
+    spec = PlotSpec.single(series_from_selection(make_sheet(), [], "line+symbol"), y_log=True)
     path = tmp_path / f"f.{fmt}"
     export.export(spec, path)
     assert path.read_bytes().startswith(magic)
@@ -58,8 +59,8 @@ def test_main_window(app, tmp_path, monkeypatch):
     window = MainWindow()
     view = window.add_sheet(make_sheet())
     model = view.model()
-    canvases = [window.add_graph(PlotSpec(series_from_selection(view.sheet, [], style),
-                                          x_log=True, y_log=True))
+    canvases = [window.add_graph(PlotSpec.single(series_from_selection(view.sheet, [], style),
+                                                 x_log=True, y_log=True))
                 for style in ("line", "scatter", "line+symbol")]
 
     assert model.setData(model.index(0, 1), "5")  # redraws the graphs
@@ -73,8 +74,8 @@ def test_main_window(app, tmp_path, monkeypatch):
     assert model.rowCount() == 5 and model.columnCount() == 3
 
     view.sheet.set_properties("C", kind=values.TEXT)
-    text_x = window.add_graph(PlotSpec(series_from_selection(view.sheet, ["B"], "line")))
-    text_x.spec.series[0].x = "C"
+    text_x = window.add_graph(PlotSpec.single(series_from_selection(view.sheet, ["B"], "line")))
+    text_x.spec.panels[0].series[0].x = "C"
     text_x.redraw()
     view.sheet.set_properties("C", kind=values.DATETIME, formula="")
     view.sheet.set_cell(0, "C", "2026-01-02")

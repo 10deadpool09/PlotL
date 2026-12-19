@@ -1,17 +1,14 @@
-"""Dialogs: import preview, column properties, plot properties, export."""
+"""Dialogs: import preview, column properties, export."""
 
 from pathlib import Path
 
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-    QFormLayout, QGroupBox, QLabel, QLineEdit, QListWidget, QPushButton, QSpinBox,
-    QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel,
+    QLineEdit, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from plotl.core import importers, values
 from plotl.core.worksheet import Column
-from plotl.plotting.spec import STYLES, SYMBOLS, PlotSpec
 
 
 def _combo(items, current=None) -> QComboBox:
@@ -128,7 +125,8 @@ class ColumnDialog(_FormDialog):
         super().__init__(f"Column {col.name}", parent)
         self.long_name = QLineEdit(col.long_name)
         self.unit = QLineEdit(col.unit)
-        self.role = _combo([("X", "X"), ("Y", "Y"), ("None", "")], col.role)
+        self.role = _combo([("X", "X"), ("Y", "Y"), ("Z (map values)", "Z"),
+                             ("Y error", "yEr"), ("X error", "xEr"), ("None", "")], col.role)
         self.kind = _combo([(k.title(), k) for k in values.KINDS], col.kind)
         self.formula = QLineEdit(col.formula)
         self.formula.setPlaceholderText("e.g.  B * 2 + sin(A)    (empty = typed data)")
@@ -148,97 +146,6 @@ class ColumnDialog(_FormDialog):
         return {"long_name": self.long_name.text().strip(), "unit": self.unit.text().strip(),
                 "role": self.role.currentData(), "kind": self.kind.currentData(),
                 "formula": self.formula.text()}
-
-
-class PlotDialog(_FormDialog):
-    """Edits a PlotSpec in place when accepted."""
-
-    def __init__(self, spec: PlotSpec, parent=None):
-        super().__init__("Plot properties", parent)
-        self.spec = spec
-        self.title = QLineEdit(spec.title)
-        self.x_label = QLineEdit(spec.x_label)
-        self.y_label = QLineEdit(spec.y_label)
-        for edit in (self.x_label, self.y_label):
-            edit.setPlaceholderText("From column")
-        self.form.addRow("Title", self.title)
-        self.form.addRow("X label", self.x_label)
-        self.form.addRow("Y label", self.y_label)
-        self.checks = {}
-        for attr, text in (("x_log", "Logarithmic X"), ("y_log", "Logarithmic Y"),
-                           ("grid", "Grid"), ("legend", "Legend")):
-            self.checks[attr] = QCheckBox(text)
-            self.checks[attr].setChecked(getattr(spec, attr))
-            self.form.addRow("", self.checks[attr])
-
-        # one editable copy of each series' settings, shown for the selected one
-        keys = ("label", "style", "color", "width", "symbol", "size")
-        self.edits = [{k: getattr(s, k) for k in keys} for s in spec.series]
-        self.current = -1
-        group = QGroupBox("Series")
-        layout = QFormLayout(group)
-        self.list = QListWidget()
-        self.list.addItems([s.label or f"{s.sheet.name}: {s.y}" for s in spec.series])
-        self.list.setMaximumHeight(90)
-        self.label = QLineEdit()
-        self.label.setPlaceholderText("From column")
-        self.style = _combo([(s.title(), s) for s in STYLES])
-        self.color = QPushButton()
-        self.color.clicked.connect(self.pick_color)
-        self.width_ = _spin(1.5, 0.1, 20, 0.5)
-        self.symbol = _combo([(s.title(), s) for s in SYMBOLS])
-        self.size_ = _spin(6, 1, 40)
-        layout.addRow(self.list)
-        for name, widget in (("Label", self.label), ("Style", self.style), ("Color", self.color),
-                             ("Line width", self.width_), ("Symbol", self.symbol),
-                             ("Symbol size", self.size_)):
-            layout.addRow(name, widget)
-        self.layout_.addWidget(group)
-        self.add_buttons()
-        group.setEnabled(bool(spec.series))
-        self.list.currentRowChanged.connect(self.select)
-        self.list.setCurrentRow(0)
-
-    def _set_color(self, color: str):
-        self.color.setText(color)
-        self.color.setStyleSheet(f"border-left: 24px solid {color}; padding: 3px;")
-
-    def pick_color(self):
-        color = QColorDialog.getColor(QColor(self.color.text()), self)
-        if color.isValid():
-            self._set_color(color.name())
-
-    def store(self):
-        if self.current >= 0:
-            self.edits[self.current] = {
-                "label": self.label.text().strip(), "style": self.style.currentData(),
-                "color": self.color.text(), "width": self.width_.value(),
-                "symbol": self.symbol.currentData(), "size": self.size_.value()}
-
-    def select(self, row: int):
-        self.store()
-        self.current = row
-        if row < 0:
-            return
-        e = self.edits[row]
-        self.label.setText(e["label"])
-        self.style.setCurrentIndex(self.style.findData(e["style"]))
-        self._set_color(e["color"])
-        self.width_.setValue(e["width"])
-        self.symbol.setCurrentIndex(self.symbol.findData(e["symbol"]))
-        self.size_.setValue(e["size"])
-
-    def accept(self):
-        self.store()
-        spec = self.spec
-        spec.title = self.title.text()
-        spec.x_label, spec.y_label = self.x_label.text(), self.y_label.text()
-        for attr, box in self.checks.items():
-            setattr(spec, attr, box.isChecked())
-        for series, edit in zip(spec.series, self.edits):
-            for key, value in edit.items():
-                setattr(series, key, value)
-        super().accept()
 
 
 class ExportDialog(_FormDialog):

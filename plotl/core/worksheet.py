@@ -13,7 +13,7 @@ import numpy as np
 from plotl.core import formulas, values
 from plotl.core.values import DATETIME, NUMERIC, TEXT
 
-ROLES = ("X", "Y", "")
+ROLES = ("X", "Y", "Z", "yEr", "xEr", "")
 
 
 def short_name(index: int) -> str:
