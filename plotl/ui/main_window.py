@@ -18,12 +18,15 @@ from plotl.core import importers
 from plotl.core.worksheet import Worksheet
 from plotl.plotting import export, themes
 from plotl.plotting.interactive import PlotCanvas
-from plotl.plotting.spec import PlotSpec, double_y, series_from_selection, stacked
+from plotl.plotting.spec import Annotation, PlotSpec, double_y, series_from_selection, stacked
+from plotl.ui import appearance
 from plotl.ui.analysis_dialogs import FitDialog, OperationDialog
 from plotl.ui.batch_dialog import BatchDialog
 from plotl.ui.console import Console
 from plotl.ui.dialogs import ColumnDialog, ExportDialog, ImportDialog
+from plotl.ui.formula_dialog import FormulaDialog
 from plotl.ui.plot_dialog import PlotDialog
+from plotl.ui.text_dialog import TextDialog
 from plotl.ui.worksheet_view import WorksheetView
 
 _FILE_FILTER = ("Data files (*.csv *.txt *.dat *.tsv *.asc *.xlsx *.xlsm *.json);;"
@@ -56,6 +59,8 @@ class MainWindow(QMainWindow):
     def __init__(self, loaded_plugins: plugins.PluginAPI | None = None):
         super().__init__()
         self.settings = Settings.load()
+        if self.settings.dark_mode:
+            appearance.set_dark(True)
         self.plugins = loaded_plugins or plugins.PluginAPI()
         self.api = Api(self)
         self.path: Path | None = None  # current project file
@@ -199,6 +204,7 @@ class MainWindow(QMainWindow):
         self.column_actions = [
             self._action(column, "Properties...", self.column_properties, "F4"),
             self._action(column, "Add column", self.add_column),
+            self._action(column, "New formula column...", self.formula_column, "Ctrl+Shift+F"),
             self._action(column, "Delete selected columns", self.delete_columns),
             self._action(column, "Sort sheet ascending", lambda: self.sort(True)),
             self._action(column, "Sort sheet descending", lambda: self.sort(False)),
@@ -227,6 +233,7 @@ class MainWindow(QMainWindow):
         self._action(plot, "Merge all graphs into panels...", self.merge_graphs)
         plot.addSeparator()
         self._action(plot, "Plot properties...", self.plot_properties, "F6")
+        self._action(plot, "Add text...", self.add_text, "Ctrl+T")
         self._action(plot, "Save style as template...", self.save_template)
         self._action(plot, "Apply template...", self.apply_template)
         self._action(plot, "Reset zoom", self.reset_zoom, "Ctrl+R")
@@ -251,6 +258,12 @@ class MainWindow(QMainWindow):
             tools.addSeparator()
         for text, callback in self.plugins.menu_actions:
             self._action(tools, text, lambda callback=callback: self.run_plugin(callback))
+
+        view_menu = bar.addMenu("&View")
+        self.dark_action = QAction("Dark mode", self, checkable=True)
+        self.dark_action.setChecked(self.settings.dark_mode)
+        self.dark_action.toggled.connect(self.set_dark_mode)
+        view_menu.addAction(self.dark_action)
 
         window = bar.addMenu("&Window")
         self._action(window, "Tile", self.mdi.tileSubWindows)
@@ -291,6 +304,10 @@ class MainWindow(QMainWindow):
     def _open_graph(self, graph: project.Graph) -> PlotCanvas:
         canvas = PlotCanvas(graph.spec)
         canvas.graph = graph
+        canvas.changed.connect(self.schedule_commit)
+        # later, so the graph is not changed from inside its own mouse event
+        canvas.edit_requested.connect(
+            lambda note, c=canvas: QTimer.singleShot(0, lambda: self.edit_text(c, note)))
         for sheet in graph.spec.sheets():
             sheet.subscribe(canvas.redraw)
         self._show(_SubWindow(canvas, graph.title, self.schedule_commit), 640, 480)
@@ -532,7 +549,10 @@ class MainWindow(QMainWindow):
         view = self.active_sheet_view()
         if not view:
             return
-        path, _ = self._ask_save_path("Save worksheet", view.sheet.name + ".csv", "CSV (*.csv)")
+        name, number = view.sheet.name + ".csv", 2
+        while (Path(self.settings.last_dir) / name).exists():
+            name, number = f"{view.sheet.name}_{number}.csv", number + 1
+        path, _ = self._ask_save_path("Save worksheet", name, "CSV (*.csv)")
         if not path:
             return
         try:
@@ -584,6 +604,29 @@ class MainWindow(QMainWindow):
                 self.error(f"Formula error: {error}")
                 continue
             break
+
+    def formula_column(self):
+        if view := self.active_sheet_view():
+            FormulaDialog(view.sheet, self).exec()
+
+    def add_text(self):
+        canvas = self.active_graph()
+        if not canvas:
+            return
+        dialog = TextDialog(Annotation("text"), self)
+        if dialog.exec() and dialog.note.text:
+            canvas.place_text(dialog.note)
+            self.statusBar().showMessage("Click in the graph to place the text (Esc cancels)", 10000)
+
+    def edit_text(self, canvas, note):
+        dialog = TextDialog(note, self)
+        if dialog.exec():
+            canvas.update_note(note, dialog.note)
+
+    def set_dark_mode(self, dark: bool):
+        self.settings.dark_mode = dark
+        appearance.set_dark(dark)
+        self.settings.save()
 
     def add_column(self):
         if view := self.active_sheet_view():

@@ -15,7 +15,9 @@ import numpy as np
 
 from plotl.core.values import DATETIME, KINDS, NUMERIC, TEXT
 from plotl.core.worksheet import Column, Worksheet
-from plotl.plotting.spec import Annotation, Panel, PlotSpec, Series
+from plotl.plotting.spec import (
+    FONT_ROLES, TICK_ROLES, Annotation, Panel, PlotSpec, Series, TextStyle, TickStyle,
+)
 
 FORMAT = 1
 SUFFIX = ".plotl"
@@ -93,8 +95,10 @@ def _build(cls, data: dict, **extra):
 
 
 def _spec_to_dict(spec: PlotSpec, index: dict) -> dict:
-    return {**_plain(spec, ("panels",)), "panels": [
-        {**_plain(p, ("series", "annotations")),
+    fonts = {role: asdict(getattr(spec, role)) for role in FONT_ROLES}
+    return {**_plain(spec, ("panels", *FONT_ROLES)), **fonts, "panels": [
+        {**_plain(p, ("series", "annotations", *TICK_ROLES)),
+         **{role: asdict(getattr(p, role)) for role in TICK_ROLES},
          "series": [{**_plain(s, ("sheet",)), "sheet": index[s.sheet]} for s in p.series],
          "annotations": [asdict(a) for a in p.annotations]}
         for p in spec.panels]}
@@ -106,8 +110,10 @@ def _spec_from_dict(data: dict, sheets: list[Worksheet]) -> PlotSpec:
         series = [_build(Series, {**s, "columns": tuple(s.get("columns", ()))},
                          sheet=sheets[s["sheet"]]) for s in p["series"]]
         annotations = [_build(Annotation, a) for a in p["annotations"]]
-        panels.append(_build(Panel, p, series=series, annotations=annotations))
-    return _build(PlotSpec, data, panels=panels)
+        ticks = {role: _build(TickStyle, p[role]) for role in TICK_ROLES if role in p}
+        panels.append(_build(Panel, p, series=series, annotations=annotations, **ticks))
+    fonts = {role: _build(TextStyle, data[role]) for role in FONT_ROLES if role in data}
+    return _build(PlotSpec, data, panels=panels, **fonts)
 
 
 def dumps(project: Project) -> bytes:

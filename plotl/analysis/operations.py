@@ -29,6 +29,7 @@ class Operation:
     inputs: str  # "xy", "columns" or "factors"
     run: Callable  # xy: (sheet, x, y, x_from, x_to, **params); else (sheet, names, **params)
     params: tuple = ()
+    same_rows: bool = False  # result can be written back next to the data
 
 
 def _labels(sheet, x, y):
@@ -66,7 +67,7 @@ def _result(title, report, x_label, curves, *, data=None, extra_columns=(), sepa
         plot = PlotSpec([Panel([s], legend=False, x_label=_axis(x_label)) for s in series])
     else:
         plot = PlotSpec.single(series, x_label=_axis(x_label))
-    return Output(title, report, sheet, plot)
+    return Output(title, report, sheet, plot, list(curves))
 
 
 # ---- signal ---------------------------------------------------------------
@@ -219,14 +220,14 @@ OPERATIONS = {op.name: op for op in (
                ("Median", "median"), ("Gaussian", "gaussian"))),
         Param("window", "Window (points)", "int", 11, (3, 100001)),
         Param("order", "Polynomial order (Savitzky-Golay)", "int", 3, (0, 10)),
-        Param("sigma", "Sigma in points (Gaussian)", "float", 2.0, (0.1, 10000)))),
+        Param("sigma", "Sigma in points (Gaussian)", "float", 2.0, (0.1, 10000))), True),
     Operation("Baseline correction", "signal", "xy", _baseline, (
         Param("method", "Method", "choice", "als",
               (("Asymmetric least squares", "als"), ("Polynomial under peaks", "polynomial"),
                ("Line between end points", "line"))),
         Param("smoothness", "Smoothness (ALS)", "float", 1e5, (1, 1e12)),
         Param("asymmetry", "Asymmetry (ALS)", "float", 0.01, (0.0001, 0.5)),
-        Param("degree", "Degree (polynomial)", "int", 3, (0, 10)))),
+        Param("degree", "Degree (polynomial)", "int", 3, (0, 10))), True),
     Operation("Find peaks", "signal", "xy", _peaks, (
         Param("prominence_percent", "Minimum prominence (% of range)", "float", 5.0, (0, 100)),
         Param("min_distance", "Minimum distance (X units)", "float", 0.0, (0, 1e12)),
@@ -242,15 +243,15 @@ OPERATIONS = {op.name: op for op in (
                ("Band stop", "bandstop"))),
         Param("low", "Cutoff, cycles per X unit", "float", 0.05, (0, 1e12)),
         Param("high", "Upper cutoff (band filters)", "float", 0.1, (0, 1e12)),
-        Param("order", "Order", "int", 4, (1, 10)))),
+        Param("order", "Order", "int", 4, (1, 10))), True),
     Operation("Interpolate", "signal", "xy", _interpolate, (
         Param("method", "Method", "choice", "pchip",
               (("PCHIP", "pchip"), ("Linear", "linear"), ("Cubic spline", "cubic"),
                ("Akima", "akima"))),
         Param("points", "Number of points", "int", 500, (2, 1_000_000)))),
     Operation("Differentiate", "signal", "xy", _differentiate, (
-        Param("order", "Derivative order", "int", 1, (1, 4)),)),
-    Operation("Integrate", "signal", "xy", _integrate),
+        Param("order", "Derivative order", "int", 1, (1, 4)),), True),
+    Operation("Integrate", "signal", "xy", _integrate, (), True),
     Operation("Descriptive statistics", "statistics", "columns", _describe),
     Operation("t-test", "statistics", "columns", _test("t-test", statistics.t_test), (
         Param("kind", "Test", "choice", "welch",

@@ -1,14 +1,18 @@
 """Spreadsheet grid for one Worksheet."""
 
-from PySide6.QtCore import QAbstractTableModel, QItemSelectionModel, QModelIndex, Qt
+import json
+
+from PySide6.QtCore import QAbstractTableModel, QItemSelectionModel, QMimeData, QModelIndex, Qt
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import QAbstractItemView, QMenu, QTableView
 
 from plotl.core import values
 from plotl.core.worksheet import Worksheet
+from plotl.ui import appearance
 
-_MASKED = QColor("#f4b6b6")
-_CALCULATED = QColor("#eef4ff")
+_MASKED = (QColor("#f4b6b6"), QColor("#6e2f2f"))  # light, dark
+_CALCULATED = (QColor("#eef4ff"), QColor("#24344d"))
+CLIPBOARD_TYPE = "application/x-plotl-columns"
 
 
 class WorksheetModel(QAbstractTableModel):
@@ -50,7 +54,9 @@ class WorksheetModel(QAbstractTableModel):
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return col.text(row)
         if role == Qt.ItemDataRole.BackgroundRole:
-            return _MASKED if col.mask[row] else _CALCULATED if col.formula else None
+            shade = _MASKED if col.mask[row] else _CALCULATED if col.formula else None
+            parent = self.parent()
+            return None if shade is None else shade[appearance.is_dark(parent) if parent else 0]
         if role == Qt.ItemDataRole.TextAlignmentRole and col.kind == values.NUMERIC:
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None
@@ -111,6 +117,8 @@ class WorksheetView(QTableView):
         for text, key, slot in (
             ("Copy", QKeySequence.StandardKey.Copy, self.copy),
             ("Paste", QKeySequence.StandardKey.Paste, self.paste),
+            ("Paste as new columns", "Ctrl+Shift+V", self.paste_columns),
+            ("Paste as new rows", "Ctrl+Alt+V", self.paste_rows),
             ("Clear", QKeySequence.StandardKey.Delete, self.clear_cells),
         ):
             action = QAction(text, self, triggered=slot)
@@ -148,24 +156,89 @@ class WorksheetView(QTableView):
         text = "\n".join(
             "\t".join(model.data(model.index(r, c)) if (r, c) in chosen else "" for c in cols)
             for r in rows)
-        QGuiApplication.clipboard().setText(text)
+        data = QMimeData()
+        data.setText(text)
+        if len(rows) == model.rowCount() and len(chosen) == len(rows) * len(cols):
+            columns = [self.sheet.columns[c] for c in cols]  # whole columns: keep headings
+            data.setData(CLIPBOARD_TYPE, json.dumps([
+                {"long_name": c.long_name, "unit": c.unit, "kind": c.kind, "role": c.role,
+                 "values": [c.text(int(r)) for r in model.rows]} for c in columns]).encode())
+        QGuiApplication.clipboard().setMimeData(data)
+
+    @staticmethod
+    def _clipboard_columns() -> list[dict] | None:
+        data = QGuiApplication.clipboard().mimeData()
+        if data is None or not data.hasFormat(CLIPBOARD_TYPE):
+            return None
+        return json.loads(bytes(data.data(CLIPBOARD_TYPE)).decode())
+
+    @staticmethod
+    def _clipboard_block() -> list[list[str]]:
+        text = QGuiApplication.clipboard().text()
+        return [line.split("\t") for line in text.rstrip("\r\n").splitlines()] if text else []
+
+    def paste_columns(self):
+        """Append the copied data as new columns of this sheet."""
+        columns = self._clipboard_columns()
+        if columns is None:
+            block = self._clipboard_block()
+            if not block:
+                return
+            width = max(map(len, block))
+            columns = []
+            for j in range(width):
+                cells = [line[j] if j < len(line) else "" for line in block]
+                columns.append({"long_name": "", "unit": "", "role": "Y",
+                                "kind": values.infer(cells)[0], "values": cells})
+        sheet = self.sheet
+        with sheet.batch():
+            for column in columns:
+                parsed = [values.parse(v, column["kind"]) for v in column["values"]]
+                sheet.add_column(parsed, column["kind"], column["role"], column["long_name"],
+                                 column["unit"])
+
+    def paste_rows(self):
+        """Append the copied data as new rows at the end of this sheet."""
+        block = self._clipboard_block()
+        if not block:
+            return
+        sheet = self.sheet
+        filled = [r for r in range(sheet.n_rows) if any(c.text(r) for c in sheet.columns
+                                                        if not c.formula)]
+        first = filled[-1] + 1 if filled else 0
+        self._write(block, list(range(first, first + len(block))), 0)
 
     def paste(self):
-        """Paste tab-separated text at the current cell, growing the sheet."""
-        text = QGuiApplication.clipboard().text()
-        if not text:
+        """Paste tab-separated text at the current cell, growing the sheet.
+
+        Whole columns pasted into empty columns bring their headings and types.
+        """
+        block = self._clipboard_block()
+        if not block:
             return
-        block = [line.split("\t") for line in text.rstrip("\r\n").splitlines()]
         sheet, model = self.sheet, self.model()
         start = self.currentIndex()
         top, left = (start.row(), start.column()) if start.isValid() else (0, 0)
-        failed = 0
+        targets = [int(r) for r in model.rows[top : top + len(block)]]
+        targets += range(sheet.n_rows, sheet.n_rows + len(block) - len(targets))
+        columns = self._clipboard_columns() if top == 0 else None
         with sheet.batch():
-            targets = [int(r) for r in model.rows[top : top + len(block)]]
-            extra = len(block) - len(targets)
-            if extra:
-                targets += range(sheet.n_rows, sheet.n_rows + extra)
-                sheet.set_n_rows(sheet.n_rows + extra)
+            for offset, column in enumerate(columns or []):
+                index = left + offset
+                while len(sheet.columns) <= index:
+                    sheet.add_column()
+                target = sheet.columns[index]
+                if not (target.formula or target.long_name or target.unit
+                        or any(target.text(r) for r in range(sheet.n_rows))):
+                    sheet.set_properties(target.name, long_name=column["long_name"],
+                                         unit=column["unit"], kind=column["kind"])
+            self._write(block, targets, left)
+
+    def _write(self, block, targets, left):
+        sheet, failed = self.sheet, 0
+        with sheet.batch():
+            if targets and max(targets) >= sheet.n_rows:
+                sheet.set_n_rows(max(targets) + 1)
             while len(sheet.columns) < left + max(map(len, block)):
                 sheet.add_column()
             for row, line in zip(targets, block):

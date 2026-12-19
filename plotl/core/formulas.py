@@ -10,6 +10,8 @@ import re
 
 import numpy as np
 
+from plotl.core import numpy_functions
+
 
 class FormulaError(ValueError):
     pass
@@ -31,6 +33,8 @@ FUNCTIONS = {
     "mean": np.nanmean, "median": np.nanmedian, "std": lambda a: np.nanstd(a, ddof=1),
     "min": np.nanmin, "max": np.nanmax, "sum": np.nansum,
 }
+FUNCTIONS.update({k: v for k, v in numpy_functions.FUNCTIONS.items() if k not in FUNCTIONS})
+ROW_FUNCTIONS = numpy_functions.ROW_FUNCTIONS
 CONSTANTS = {"pi": np.pi, "e": np.e, "nan": np.nan}
 
 _BINARY = {
@@ -103,7 +107,11 @@ def _eval(node, variables):
             left = right
         return result
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+        arguments = [_eval(a, variables) for a in node.args]
+        if node.func.id in ROW_FUNCTIONS:
+            rows = variables["i"] if "i" in variables else variables["x"]
+            return ROW_FUNCTIONS[node.func.id](len(rows), *arguments)
         if node.func.id not in FUNCTIONS:
             raise FormulaError(f"Unknown function '{node.func.id}'")
-        return FUNCTIONS[node.func.id](*(_eval(a, variables) for a in node.args))
+        return FUNCTIONS[node.func.id](*arguments)
     raise FormulaError("That syntax is not allowed in a formula")

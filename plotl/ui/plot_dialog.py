@@ -7,9 +7,12 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from dataclasses import replace
+
 from plotl.core import values
 from plotl.plotting.spec import (
-    ANNOTATIONS, COLORMAPS, LEGEND_POSITIONS, MAP_STYLES, STYLES, SYMBOLS, Annotation, PlotSpec,
+    ANNOTATIONS, COLORMAPS, DIRECTIONS, FONT_ROLES, LEGEND_POSITIONS, MAP_STYLES, STYLES, SYMBOLS,
+    TICK_ROLES, Annotation, PlotSpec,
 )
 from plotl.plotting.themes import THEMES
 
@@ -27,6 +30,28 @@ class ColorButton(QPushButton):
         color = QColorDialog.getColor(QColor(self.text()), self)
         if color.isValid():
             self.set(color.name())
+
+
+class OptionalColor(QWidget):
+    """A colour, or nothing (follow the theme)."""
+
+    def __init__(self):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.custom = QCheckBox("Custom")
+        self.button = ColorButton()
+        layout.addWidget(self.custom)
+        layout.addWidget(self.button, 1)
+        self.custom.toggled.connect(self.button.setEnabled)
+
+    def set(self, color: str):
+        self.button.set(color or "#000000")
+        self.custom.setChecked(bool(color))
+        self.button.setEnabled(bool(color))
+
+    def text(self) -> str:
+        return self.button.text() if self.custom.isChecked() else ""
 
 
 class Fields(QWidget):
@@ -49,6 +74,8 @@ class Fields(QWidget):
             return QCheckBox()
         if kind == "color":
             return ColorButton()
+        if kind == "optional_color":
+            return OptionalColor()
         if kind == "choice":
             box = QComboBox()
             for item in extra:
@@ -57,6 +84,8 @@ class Fields(QWidget):
             return box
         if kind in ("int", "float"):
             box = QSpinBox() if kind == "int" else QDoubleSpinBox()
+            if kind == "float":
+                box.setDecimals(6)  # before the range, or small values are rounded away
             box.setRange(*extra)
             return box
         if kind == "font":
@@ -77,7 +106,7 @@ class Fields(QWidget):
             value = getattr(target, attr)
             if kind == "bool":
                 widget.setChecked(value)
-            elif kind == "color":
+            elif kind in ("color", "optional_color"):
                 widget.set(value)
             elif kind == "choice":
                 index = widget.findData(value)
@@ -106,6 +135,8 @@ class Fields(QWidget):
                 value = widget.value()
             elif kind == "font":
                 value = widget.currentText().strip()
+            elif kind == "optional_color":
+                value = widget.text()
             elif kind == "limit":
                 text = widget.text().strip()
                 try:
@@ -156,6 +187,34 @@ class PlotDialog(QDialog):
         ])
         tabs.addTab(self.panel_fields, "Axes")
 
+        ticks = QTabWidget()
+        self.tick_fields = {}
+        for role, title in zip(TICK_ROLES, ("X major", "X minor", "Y major", "Y minor")):
+            rows = [("show", "Show", "bool", None)]
+            if role.endswith("major"):
+                rows.append(("spacing", "Spacing (0 = automatic)", "float", (0, 1e12)))
+            else:
+                rows.append(("count", "Ticks between major ones", "int", (0, 20)))
+            rows += [("direction", "Direction", "choice", DIRECTIONS),
+                     ("length", "Length (points)", "float", (0, 40)),
+                     ("width", "Width (points)", "float", (0.1, 10)),
+                     ("color", "Color", "optional_color", None)]
+            self.tick_fields[role] = Fields(rows)
+            ticks.addTab(self.tick_fields[role], title)
+        tabs.addTab(ticks, "Ticks")
+
+        fonts = QTabWidget()
+        self.font_fields = {}
+        for role, title in zip(FONT_ROLES, ("Title", "Axis labels", "Tick numbers", "Legend")):
+            self.font_fields[role] = Fields([
+                ("family", "Font (empty = figure)", "font", None),
+                ("size", "Size in points (0 = figure)", "float", (0, 200)),
+                ("bold", "Bold", "bool", None),
+                ("italic", "Italic", "bool", None)])
+            self.font_fields[role].load(getattr(self.spec, role))
+            fonts.addTab(self.font_fields[role], title)
+        tabs.addTab(fonts, "Fonts")
+
         series_tab = QWidget()
         series_layout = QVBoxLayout(series_tab)
         self.series_box = QComboBox()
@@ -168,8 +227,8 @@ class PlotDialog(QDialog):
 
         notes_tab = QWidget()
         notes_layout = QVBoxLayout(notes_tab)
-        self.notes = QTableWidget(0, 5)
-        self.notes.setHorizontalHeaderLabels(["Type", "X", "Y", "Text", "Color"])
+        self.notes = QTableWidget(0, 6)
+        self.notes.setHorizontalHeaderLabels(["Type", "X", "Y", "Text", "Color", "Font"])
         self.notes.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         notes_layout.addWidget(self.notes)
         buttons = QHBoxLayout()
@@ -205,6 +264,8 @@ class PlotDialog(QDialog):
         self.store()
         self.panel = self.spec.panels[index]
         self.panel_fields.load(self.panel)
+        for role, fields in self.tick_fields.items():
+            fields.load(getattr(self.panel, role))
         self.notes.setRowCount(0)
         for note in self.panel.annotations:
             self.add_note(note)
@@ -258,6 +319,22 @@ class PlotDialog(QDialog):
         color = ColorButton()
         color.set(note.color)
         self.notes.setCellWidget(row, 4, color)
+        font = QPushButton("Font...")
+        font.note = replace(note)  # keeps the font settings of this row
+        font.clicked.connect(lambda _, button=font: self.edit_note_font(button))
+        self.notes.setCellWidget(row, 5, font)
+
+    def edit_note_font(self, button):
+        from plotl.ui.text_dialog import TextDialog  # it imports this module
+
+        row = self.notes.indexAt(button.pos()).row()
+        note = replace(button.note, text=self.notes.item(row, 3).text(),
+                       color=self.notes.cellWidget(row, 4).text())
+        dialog = TextDialog(note, self)
+        if dialog.exec():
+            button.note = dialog.note
+            self.notes.item(row, 3).setText(dialog.note.text)
+            self.notes.cellWidget(row, 4).set(dialog.note.color)
 
     def _read_notes(self) -> list[Annotation]:
         def number(row, column):
@@ -267,14 +344,18 @@ class PlotDialog(QDialog):
                 return 0.0
             return 0.0 if value != value else value
 
-        return [Annotation(self.notes.cellWidget(r, 0).currentData(), number(r, 1), number(r, 2),
-                           self.notes.item(r, 3).text(), self.notes.cellWidget(r, 4).text())
+        return [replace(self.notes.cellWidget(r, 5).note,
+                        kind=self.notes.cellWidget(r, 0).currentData(), x=number(r, 1),
+                        y=number(r, 2), text=self.notes.item(r, 3).text(),
+                        color=self.notes.cellWidget(r, 4).text())
                 for r in range(self.notes.rowCount())]
 
     def store(self):
         if self.panel is None:
             return
         self.panel_fields.store()
+        for fields in self.tick_fields.values():
+            fields.store()
         if self.series_fields is not None:
             self.series_fields.store()
         self.panel.annotations = self._read_notes()
@@ -282,5 +363,7 @@ class PlotDialog(QDialog):
     def accept(self):
         self.store()
         self.figure_fields.store()
+        for fields in self.font_fields.values():
+            fields.store()
         self.original.__dict__.update(self.spec.__dict__)
         super().accept()

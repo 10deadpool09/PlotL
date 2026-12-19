@@ -6,7 +6,7 @@ import numpy as np
 
 from plotl.core.values import DATETIME, NUMERIC, TEXT
 from plotl.core.worksheet import Worksheet
-from plotl.plotting.spec import PlotSpec
+from plotl.plotting.spec import COLORS, PlotSpec, Series
 
 
 @dataclass
@@ -17,6 +17,7 @@ class Output:
     report: str
     sheet: Worksheet | None = None
     plot: PlotSpec | None = None
+    curves: list | None = None  # (name, unit, x, y), if the result is a set of curves
 
 
 def column_numbers(sheet: Worksheet, name: str) -> np.ndarray:
@@ -36,6 +37,15 @@ def get_xy(sheet, x, y, x_from=None, x_to=None, error=None):
 
     Filtered-out, masked and empty points are left out.
     """
+    return _points(sheet, x, y, x_from, x_to, error)[:3]
+
+
+def get_rows(sheet, x, y, x_from=None, x_to=None) -> np.ndarray:
+    """The worksheet row of each point get_xy returns."""
+    return _points(sheet, x, y, x_from, x_to, None)[3]
+
+
+def _points(sheet, x, y, x_from, x_to, error):
     rows = sheet.visible_rows()
     xs = column_numbers(sheet, x)[rows] if x else rows + 1.0
     ys = column_numbers(sheet, y)[rows]
@@ -51,7 +61,29 @@ def get_xy(sheet, x, y, x_from=None, x_to=None, error=None):
     xs, ys = xs[ok][order], ys[ok][order]
     if not len(xs):
         raise ValueError("No usable data points (check the columns and X range)")
-    return xs, ys, None if es is None else es[ok][order]
+    return xs, ys, None if es is None else es[ok][order], rows[ok][order]
+
+
+def add_to_source(output: Output, sheet: Worksheet, x, y, x_from=None, x_to=None) -> Output:
+    """Put a result's curves in new columns of the source sheet, row for row."""
+    xs, _, _ = get_xy(sheet, x, y, x_from, x_to)
+    rows = get_rows(sheet, x, y, x_from, x_to)
+    curves = output.curves
+    if not curves or any(len(cx) != len(xs) or not np.allclose(cx, xs) for _, _, cx, _ in curves):
+        raise ValueError("This result is not on the same X points as the data, so it cannot "
+                         "go in the same worksheet. Untick that option.")
+    source = sheet.column(y).long_name or y
+    added = []
+    with sheet.batch():
+        for name, unit, _, values in curves:
+            data = np.full(sheet.n_rows, np.nan)
+            data[rows] = values
+            added.append(sheet.add_column(data, NUMERIC, "Y", f"{name} of {source}", unit).name)
+    plot = PlotSpec.single([Series(sheet, y, x, "line", "#999999")]
+                           + [Series(sheet, n, x, "line", COLORS[(i + 1) % len(COLORS)])
+                              for i, n in enumerate(added)])
+    report = f"{output.report}\n\nAdded column(s) {', '.join(added)} to {sheet.name}."
+    return Output(output.title, report, None, plot, curves)
 
 
 def make_sheet(name: str, columns) -> Worksheet:

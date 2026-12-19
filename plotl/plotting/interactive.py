@@ -9,11 +9,14 @@ import html
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 
 from plotl.core.values import DATETIME, NUMERIC, TEXT
-from plotl.plotting.spec import MAP_STYLES, Panel, PlotSpec, baseline, resolve_panel
+from plotl.plotting.axis import Axis, DateAxis
+from plotl.plotting.spec import (
+    MAP_STYLES, Annotation, Panel, PlotSpec, TextStyle, baseline, resolve_panel,
+)
 from plotl.plotting.themes import theme_of
 
 _SYMBOLS = {"circle": "o", "square": "s", "triangle": "t1", "diamond": "d", "plus": "+", "cross": "x"}
@@ -32,11 +35,68 @@ def _log(values, on: bool):
         return np.where(values > 0, np.log10(values), np.nan)
 
 
+def _styled(text: str, style, family: str) -> str:
+    """HTML for a piece of text in a given TextStyle (or Annotation)."""
+    css = [f"font-family:'{style.family or family}'"]
+    if style.size:
+        css.append(f"font-size:{style.size:g}pt")
+    if style.bold:
+        css.append("font-weight:bold")
+    if style.italic:
+        css.append("font-style:italic")
+    body = html.escape(text).replace("\n", "<br>")
+    return f'<span style="{html.escape(";".join(css))}">{body}</span>'
+
+
+def _qfont(style, family: str) -> QFont:
+    font = QFont(style.family or family)
+    if style.size:
+        font.setPointSizeF(style.size)
+    font.setBold(style.bold)
+    font.setItalic(style.italic)
+    return font
+
+
+class _Note(pg.TextItem):
+    """Free text on a graph: drag to move it, double-click to edit it."""
+
+    def __init__(self, note: Annotation, painter):
+        super().__init__(color=note.color, anchor=(0, 1))
+        self.note, self.painter = note, painter
+        self.apply()
+
+    def apply(self):
+        self.setFont(_qfont(self.note, self.painter.family))
+        self.setColor(self.note.color)
+        self.setText(self.note.text)
+
+    def hoverEvent(self, event):
+        if not event.isExit():
+            event.acceptDrags(Qt.MouseButton.LeftButton)
+            event.acceptClicks(Qt.MouseButton.LeftButton)
+
+    def mouseDragEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        event.accept()  # otherwise the plot pans
+        self.setPos(self.pos() + self.mapToParent(event.pos()) - self.mapToParent(event.lastPos()))
+        if event.isFinish():
+            self.painter.store_position(self.note, self.pos().x(), self.pos().y())
+
+    def mouseClickEvent(self, event):
+        if event.double():
+            event.accept()
+            self.painter.canvas.edit_requested.emit(self.note)
+
+
 class _PanelPainter:
     """Draws one Panel into one PlotItem (plus a second ViewBox for the right axis)."""
 
-    def __init__(self, item: pg.PlotItem, panel: Panel, theme):
-        self.item, self.panel, self.theme = item, panel, theme
+    def __init__(self, item: pg.PlotItem, panel: Panel, theme, canvas):
+        self.item, self.panel, self.theme, self.canvas = item, panel, theme, canvas
+        self.spec = canvas.spec
+        self.family = self.spec.font_family or theme.font_family
+        self.note_items: list[_Note] = []
         self.data = resolve_panel(panel)
         self.x_log = panel.x_log and self.data.x_kind == NUMERIC
         self.right = None
@@ -116,7 +176,7 @@ class _PanelPainter:
             graphics = self._add(target, pg.PlotDataItem(x, y, **kwargs))
 
         if self.legend is not None:
-            self.legend.addItem(graphics, html.escape(trace.label))
+            self.legend.addItem(graphics, _styled(trace.label, self.spec.legend_font, self.family))
         if trace.yerr is not None or trace.xerr is not None:
             self._errors(trace, target, y_log)
 
@@ -132,7 +192,7 @@ class _PanelPainter:
         self._add(target, area)
         if self.legend is not None:
             self.legend.addItem(pg.PlotDataItem(pen=pg.mkPen(fill, width=8)),
-                                html.escape(trace.label))
+                                _styled(trace.label, self.spec.legend_font, self.family))
 
     def _errors(self, trace, target, y_log):
         x, y = _log(trace.x, self.x_log), _log(trace.y, y_log)
@@ -223,17 +283,30 @@ class _PanelPainter:
             pen = pg.mkPen(note.color, width=1, style=Qt.PenStyle.DashLine)
             label = {"color": note.color, "position": 0.9}
             if note.kind == "text":
-                text = pg.TextItem(note.text, color=note.color, anchor=(0, 1))
-                if np.isfinite(x) and np.isfinite(y):
-                    text.setPos(x, y)
-                    self._add(self.item, text)
+                self.add_note(note)
                 continue
             position = y if note.kind == "hline" else x
             if np.isfinite(position):
                 line = pg.InfiniteLine(position, angle=0 if note.kind == "hline" else 90, pen=pen,
                                        label=note.text.replace("{", "{{").replace("}", "}}") or None,
                                        labelOpts=label)
+                if note.text:
+                    line.label.setFont(_qfont(note, self.family))
                 self._add(self.item, line)
+
+    def add_note(self, note: Annotation):
+        x, y = float(_log(note.x, self.x_log)), float(_log(note.y, self.panel.y_log))
+        if np.isfinite(x) and np.isfinite(y):
+            item = _Note(note, self)
+            item.setPos(x, y)
+            self.item.addItem(item, ignoreBounds=True)  # text never changes the zoom
+            self.note_items.append(item)
+
+    def store_position(self, note: Annotation, x: float, y: float):
+        """x, y in view coordinates."""
+        note.x = float(10**x if self.x_log else x)
+        note.y = float(10**y if self.panel.y_log else y)
+        self.canvas.changed.emit()
 
     def _axes(self):
         item, panel, data, fg = self.item, self.panel, self.data, self.theme.foreground
@@ -246,11 +319,17 @@ class _PanelPainter:
                 item.showAxis("right")
                 sides.append("right")
                 item.getAxis("right").setStyle(showValues=False)
+        frame_only = {"top"} | ({"right"} if self.right is None else set())
         for side in sides:
             axis = item.getAxis(side)
             axis.enableAutoSIPrefix(False)
             axis.setPen(fg)
             axis.setTextPen(fg)
+            x_side = side in ("bottom", "top")
+            axis.set_ticks(panel.x_major if x_side else panel.y_major,
+                           panel.x_minor if x_side else panel.y_minor, fg,
+                           mirror=side in frame_only)
+            axis.setStyle(tickFont=_qfont(self.spec.tick_font, self.family))
         for side, log in (("bottom", self.x_log), ("top", self.x_log), ("left", panel.y_log),
                           ("right", panel.y2_log if self.right is not None else panel.y_log)):
             item.getAxis(side).setLogMode(log)
@@ -258,11 +337,11 @@ class _PanelPainter:
         if self.right is not None:
             labels.append(("right", data.y2_label))
         for side, text in labels:
-            item.setLabel(side, html.escape(text), color=fg)
+            item.setLabel(side, _styled(text, self.spec.label_font, self.family), color=fg)
         if data.x_kind == TEXT:
             item.getAxis("bottom").setTicks([list(enumerate(data.categories))])
         if panel.title:
-            item.setTitle(html.escape(panel.title), color=fg)
+            item.setTitle(_styled(panel.title, self.spec.title_font, self.family), color=fg)
         item.showGrid(x=panel.grid, y=panel.grid, alpha=0.3)
         self.reset_range()
 
@@ -288,9 +367,13 @@ class _PanelPainter:
 
 
 class PlotCanvas(pg.GraphicsLayoutWidget):
+    changed = Signal()  # text was placed or moved on the graph
+    edit_requested = Signal(object)  # an Annotation was double-clicked
+
     def __init__(self, spec: PlotSpec, parent=None):
         super().__init__(parent)
         self.spec = spec
+        self.placing: Annotation | None = None
         self.panel_painters: list[_PanelPainter] = []
         self.redraw()
 
@@ -302,25 +385,77 @@ class PlotCanvas(pg.GraphicsLayoutWidget):
         self.clear()
         self.panel_painters = []
         self.setBackground(theme.background)
-        family = spec.font_family or theme.font_family
         columns = max(spec.columns, 1)
         for index, panel in enumerate(spec.panels):
             row, col = divmod(index, columns)
             date = resolve_panel(panel).x_kind == DATETIME
-            axes = {"bottom": pg.DateAxisItem(utcOffset=0)} if date else None
+            axes = {side: Axis(side) for side in ("left", "right", "top")}
+            axes["bottom"] = DateAxis(utcOffset=0) if date else Axis("bottom")
+            if date:
+                axes["top"] = DateAxis(orientation="top", utcOffset=0)
             item = pg.PlotItem(axisItems=axes)
             cell = self.addLayout(row=row, col=col)
             cell.setContentsMargins(0, 0, 0, 0)
             cell.addItem(item, row=0, col=0)
-            painter = _PanelPainter(item, panel, theme)
+            painter = _PanelPainter(item, panel, theme, self)
             painter.colorbar = None
             painter.draw()
             if painter.colorbar is not None:
                 cell.addItem(painter.colorbar, row=0, col=1)
-            for name in ("bottom", "left", "right", "top"):
-                axis = item.getAxis(name)
-                axis.setStyle(tickFont=QFont(family))
             self.panel_painters.append(painter)
+
+    def place_text(self, note: Annotation):
+        """The next click in a panel puts the text there; Esc cancels."""
+        self.placing = note
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setFocus()
+
+    def cancel_placing(self):
+        self.placing = None
+        self.unsetCursor()
+
+    def mousePressEvent(self, event):
+        if self.placing is None or event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        position = self.mapToScene(event.position().toPoint())
+        for painter in self.panel_painters:
+            box = painter.item.vb
+            if box.sceneBoundingRect().contains(position):
+                point = box.mapSceneToView(position)
+                note, self.placing = self.placing, None
+                self.unsetCursor()
+                note.x = float(10 ** point.x() if painter.x_log else point.x())
+                note.y = float(10 ** point.y() if painter.panel.y_log else point.y())
+                painter.panel.annotations.append(note)
+                painter.add_note(note)  # no full redraw, so the zoom is kept
+                self.changed.emit()
+                event.accept()
+                return
+
+    def keyPressEvent(self, event):
+        if self.placing is not None and event.key() == Qt.Key.Key_Escape:
+            self.cancel_placing()
+            return
+        super().keyPressEvent(event)
+
+    def update_note(self, old: Annotation, new: Annotation):
+        """Replace a text with its edited version; empty text removes it."""
+        for painter in self.panel_painters:
+            notes = painter.panel.annotations
+            for index, note in enumerate(notes):
+                if note is not old:
+                    continue
+                for item in [n for n in painter.note_items if n.note is old]:
+                    painter.item.removeItem(item)
+                    painter.note_items.remove(item)
+                if new.text:
+                    notes[index] = new
+                    painter.add_note(new)
+                else:
+                    del notes[index]
+                self.changed.emit()
+                return
 
     def reset_zoom(self):
         for painter in self.panel_painters:

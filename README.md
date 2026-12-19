@@ -27,6 +27,12 @@ Run the tests with `python -m pytest`.
   - *Layouts*: Double Y axis, Stacked panels, or Merge all graphs into panels.
 - **Plot properties** (F6): titles, labels, ranges, log axes, legend, series style,
   annotations, theme, font and panels per row.
+  - *Fonts* tab: family, size, bold and italic for the title, axis labels, tick numbers and
+    legend. Anything unset follows the figure font.
+  - *Ticks* tab: major and minor ticks of X and Y, each with show/hide, spacing or number,
+    direction, length, width and colour. Spacing and number apply to linear axes.
+- **Text on a graph** (Ctrl+T): type it, choose font, size, style and colour, then click where
+  it goes. Drag to move it, double-click to edit it, clear the text to remove it.
 - **Templates**: save a graph's style and apply it to another graph.
 - **Curve fit** (Ctrl+F): linear, polynomial, peak shapes, exponentials, power law,
   sigmoid, sine, several peaks at once, or your own formula in `x`. Set starting values,
@@ -36,8 +42,13 @@ Run the tests with `python -m pytest`.
   frequency filters, interpolation, differentiation, integration.
 - **Analysis > Statistics**: descriptive statistics, t-tests, one- and two-way ANOVA,
   correlation, normality and nonparametric tests.
-- Analysis results are new worksheets and reports; they do not update when the source
-  data changes. All analyses skip masked and filtered-out points.
+- Smoothing, baseline, filter, derivative and integral results can go into new columns of
+  the source worksheet (on by default). Other results are new worksheets. Neither updates
+  when the source data changes.
+- **Copy between worksheets:** select whole columns or rows, Ctrl+C, then Ctrl+V at a cell,
+  Ctrl+Shift+V to add as new columns, or Ctrl+Alt+V to add as new rows. Imported files are
+  only ever read; File > Save worksheet as CSV writes a new file.
+- **Dark mode:** View > Dark mode. Graphs keep their own theme (F6 > Figure). All analyses skip masked and filtered-out points.
 - **Export** (Ctrl+E, with a graph active): PNG, SVG or PDF at a chosen size.
 
 ## Projects, undo, scripting
@@ -56,6 +67,36 @@ Run the tests with `python -m pytest`.
   at start. A plugin can add formula functions, fit models, signal operations and menu
   entries (see `examples/plugins/`). Plugins have full access to your computer, so only
   install ones you trust.
+
+## Column formulas
+
+Column > New formula column (Ctrl+Shift+F) creates one and lists the columns and functions;
+F4 edits an existing one. Refer to other columns by letter; `i` is the row number, from 1.
+
+- **Operators:** `+ - * / // %`, power `^` or `**`, `== != < <= > >=`, `and or not`
+- **Constants:** `pi e nan`
+- **Trigonometry (radians):** `sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh
+  atanh hypot degrees radians unwrap sinc` (`arcsin` and similar also work)
+- **Exponents and powers:** `exp ln log` (natural) `log10 log2 log1p exp2 expm1 logaddexp
+  logaddexp2 sqrt cbrt square power reciprocal i0`
+- **Rounding and arithmetic:** `abs fabs sign round rint trunc fix floor ceil mod fmod
+  remainder gcd lcm copysign heaviside`
+- **Limits and conditions:** `where(condition, if_true, if_false) clip maximum minimum fmax
+  fmin nan_to_num isnan isfinite isinf isclose signbit logical_xor`
+- **Along the column:** `cumsum cumprod nancumsum nancumprod diff ediff1d gradient sort
+  argsort flip roll interp(x, xp, fp) convolve correlate`
+- **One number per column:** `mean median std var min max sum prod ptp average percentile
+  quantile argmin argmax count_nonzero trapezoid` and the `nan...` forms
+- **One value per row:** `linspace logspace geomspace arange hanning hamming blackman
+  bartlett kaiser`
+
+Examples: `B / max(B)`, `where(B > 100, B, nan)`, `gradient(B) / gradient(A)`,
+`convolve(B, hanning(5) / 2)`, `1239.84 / A` (nm to eV).
+
+Empty cells stay empty; whole-column functions skip them. `std` and `var` are sample values.
+`argsort`, `argmin` and `argmax` count from 0, while `i` counts from 1. Date columns count as
+seconds since 1970. NumPy functions that read files, reshape data or return several arrays
+are not offered. Plugins can add functions.
 
 ## Figures in Word and PowerPoint (OLE)
 

@@ -13,6 +13,7 @@ class Settings:
     export_height_cm: float = 11.0
     export_dpi: int = 300
     export_font_size: float = 10.0
+    dark_mode: bool = False
 
     @staticmethod
     def path() -> Path:

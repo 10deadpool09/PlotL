@@ -43,6 +43,38 @@ class Series:
     upper: str | None = None  # "band": y is the lower edge
 
 
+DIRECTIONS = ("in", "out", "both")
+
+
+@dataclass
+class TextStyle:
+    """Unset values follow the figure."""
+
+    family: str = ""
+    size: float = 0.0
+    bold: bool = False
+    italic: bool = False
+
+
+@dataclass
+class TickStyle:
+    show: bool = True
+    spacing: float = 0.0  # major ticks, 0 = automatic (linear axes)
+    count: int = 4  # minor ticks between two major ones (linear axes)
+    direction: str = "in"
+    length: float = 5.0  # points
+    width: float = 0.8
+    color: str = ""  # empty = theme
+
+
+def _minor() -> TickStyle:
+    return TickStyle(length=3.0, width=0.6)
+
+
+FONT_ROLES = ("title_font", "label_font", "tick_font", "legend_font")
+TICK_ROLES = ("x_major", "x_minor", "y_major", "y_minor")
+
+
 @dataclass
 class Annotation:
     kind: str = "text"  # text, hline, vline
@@ -50,6 +82,10 @@ class Annotation:
     y: float = 0.0
     text: str = ""
     color: str = "#444444"
+    family: str = ""  # font: unset values follow the figure
+    size: float = 0.0
+    bold: bool = False
+    italic: bool = False
 
 
 @dataclass
@@ -70,6 +106,10 @@ class Panel:
     grid: bool = False
     legend: bool = True
     legend_position: str = "upper right"
+    x_major: TickStyle = field(default_factory=TickStyle)
+    x_minor: TickStyle = field(default_factory=_minor)
+    y_major: TickStyle = field(default_factory=TickStyle)
+    y_minor: TickStyle = field(default_factory=_minor)
 
 
 @dataclass
@@ -78,6 +118,10 @@ class PlotSpec:
     columns: int = 1  # panels per row
     theme: str = "default"
     font_family: str = ""  # empty = theme default
+    title_font: TextStyle = field(default_factory=TextStyle)
+    label_font: TextStyle = field(default_factory=TextStyle)  # axis labels
+    tick_font: TextStyle = field(default_factory=TextStyle)  # tick numbers
+    legend_font: TextStyle = field(default_factory=TextStyle)
 
     @classmethod
     def single(cls, series, **panel) -> "PlotSpec":
@@ -93,8 +137,10 @@ class PlotSpec:
         """Copy of all settings; the worksheets themselves are shared."""
         return replace(self, panels=[
             replace(p, series=[replace(s) for s in p.series],
-                    annotations=[replace(a) for a in p.annotations])
-            for p in self.panels])
+                    annotations=[replace(a) for a in p.annotations],
+                    **{role: replace(getattr(p, role)) for role in TICK_ROLES})
+            for p in self.panels],
+            **{role: replace(getattr(self, role)) for role in FONT_ROLES})
 
 
 # ---- resolved data ----------------------------------------------------

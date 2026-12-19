@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from plotl.analysis import fitting, get_xy
+from plotl.analysis import add_to_source, fitting, get_xy
 from plotl.analysis.operations import Operation
 from plotl.core import values
 from plotl.core.worksheet import Worksheet
@@ -130,6 +130,10 @@ class OperationDialog(_AnalysisDialog):
         self.settings = SimpleNamespace(**{p.name: p.default for p in op.params})
         self.params.load(self.settings)
         self.body.addWidget(self.params)
+        self.same_sheet = QCheckBox("Add the result as new column(s) of this worksheet")
+        self.same_sheet.setChecked(True)
+        self.same_sheet.setVisible(op.same_rows)
+        self.body.addWidget(self.same_sheet)
         self.add_buttons()
         self.resize(460, 0)
 
@@ -143,7 +147,10 @@ class OperationDialog(_AnalysisDialog):
         params = vars(self.settings)
         if self.op.inputs == "xy":
             v = self.xy.read()
-            return self.op.run(self.sheet, v.x, v.y, v.x_from, v.x_to, **params)
+            output = self.op.run(self.sheet, v.x, v.y, v.x_from, v.x_to, **params)
+            if self.op.same_rows and self.same_sheet.isChecked():
+                output = add_to_source(output, self.sheet, v.x, v.y, v.x_from, v.x_to)
+            return output
         if self.op.inputs == "columns":
             return self.op.run(self.sheet, self.checked_columns(), **params)
         self.factors.store()

@@ -7,6 +7,7 @@ import numpy as np
 from matplotlib import font_manager
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.ticker import AutoMinorLocator, MultipleLocator, NullLocator
 
 from plotl.core.values import DATETIME, NUMERIC, TEXT
 from plotl.plotting.spec import MAP_STYLES, Panel, PlotSpec, baseline, resolve_panel
@@ -34,6 +35,37 @@ def _rc(spec: PlotSpec, font_size: float) -> dict:
     }
 
 
+_DIRECTIONS = {"in": "in", "out": "out", "both": "inout"}
+
+
+def _font(style, family: str = "") -> dict:
+    """Keyword arguments for a matplotlib text; unset values are left to rcParams."""
+    family = style.family or family
+    out = {}
+    if family and family in {f.name for f in font_manager.fontManager.ttflist}:
+        out["fontfamily"] = family
+    if style.size:
+        out["fontsize"] = style.size
+    if style.bold:
+        out["fontweight"] = "bold"
+    if style.italic:
+        out["fontstyle"] = "italic"
+    return out
+
+
+def _ticks(ax, axis_name: str, major, minor, numeric_linear: bool, color: str):
+    axis = getattr(ax, f"{axis_name}axis")
+    if numeric_linear:
+        low, high = sorted(axis.get_view_interval())
+        if major.spacing > 0 and (high - low) / major.spacing <= 1000:
+            axis.set_major_locator(MultipleLocator(major.spacing))
+        axis.set_minor_locator(AutoMinorLocator(minor.count + 1) if minor.count else NullLocator())
+    for which, style in (("major", major), ("minor", minor)):
+        ax.tick_params(axis=axis_name, which=which, direction=_DIRECTIONS[style.direction],
+                       length=style.length if style.show else 0, width=style.width,
+                       color=style.color or color)
+
+
 def _draw_trace(fig, ax, trace, scale, base):
     s = trace.series
     x, y = trace.x * scale, trace.y
@@ -46,7 +78,7 @@ def _draw_trace(fig, ax, trace, scale, base):
         else:
             mappable = ax.contour(x, y, np.ma.masked_invalid(z), levels=s.levels,
                                   cmap=s.colormap, linewidths=s.width)
-        fig.colorbar(mappable, ax=ax, label=trace.label)
+        fig.colorbar(mappable, ax=ax).set_label(trace.label)
         return
     if s.style == "box":
         stats = {"med": trace.box["median"], "q1": trace.box["q1"], "q3": trace.box["q3"],
@@ -77,7 +109,7 @@ def _draw_trace(fig, ax, trace, scale, base):
                     elinewidth=max(s.width * 0.6, 0.5), capsize=2.5)
 
 
-def _draw_panel(fig, ax, panel: Panel, theme):
+def _draw_panel(fig, ax, panel: Panel, spec: PlotSpec, theme):
     data = resolve_panel(panel)
     is_date = data.x_kind == DATETIME
     scale = 1 / _DAY if is_date else 1.0
@@ -105,37 +137,43 @@ def _draw_panel(fig, ax, panel: Panel, theme):
         ax.set_ylim(panel.y_min, panel.y_max)
 
     for note in panel.annotations:
+        font = _font(note, spec.font_family)
         if note.kind == "hline":
             ax.axhline(note.y, color=note.color, linestyle="--", linewidth=1)
             if note.text:
                 ax.annotate(note.text, (0.01, note.y), xycoords=("axes fraction", "data"),
-                            color=note.color, va="bottom")
+                            color=note.color, va="bottom", **font)
         elif note.kind == "vline":
             ax.axvline(note.x * scale, color=note.color, linestyle="--", linewidth=1)
             if note.text:
                 ax.annotate(note.text, (note.x * scale, 0.98), xycoords=("data", "axes fraction"),
-                            color=note.color, va="top", rotation=90)
+                            color=note.color, va="top", rotation=90, **font)
         else:
-            ax.text(note.x * scale, note.y, note.text, color=note.color)
+            ax.text(note.x * scale, note.y, note.text, color=note.color, va="bottom", **font)
 
-    ax.set_title(panel.title)
-    ax.set_xlabel(data.x_label)
-    ax.set_ylabel(data.y_label)
+    label_font = _font(spec.label_font)
+    ax.set_title(panel.title, **_font(spec.title_font))
+    ax.set_xlabel(data.x_label, **label_font)
+    ax.set_ylabel(data.y_label, **label_font)
     if panel.grid:
         ax.grid(True, alpha=0.3)
-    ax.tick_params(direction="in", which="both")
+    linear_x = data.x_kind == NUMERIC and not panel.x_log
+    _ticks(ax, "x", panel.x_major, panel.x_minor, linear_x, theme.foreground)
+    _ticks(ax, "y", panel.y_major, panel.y_minor, not panel.y_log, theme.foreground)
     handles, labels = ax.get_legend_handles_labels()
     if right is not None:
-        right.set_ylabel(data.y2_label)
+        right.set_ylabel(data.y2_label, **label_font)
         right.spines["right"].set_visible(True)
-        right.tick_params(direction="in", which="both")
         if panel.y2_log:
             right.set_yscale("log", nonpositive="mask")
+        _ticks(right, "y", panel.y_major, panel.y_minor, not panel.y2_log, theme.foreground)
         more = right.get_legend_handles_labels()
         handles, labels = handles + more[0], labels + more[1]
     if panel.legend and handles:
         # on the top axes, so right-axis data cannot cover it
-        (right or ax).legend(handles, labels, frameon=False, loc=panel.legend_position)
+        legend = (right or ax).legend(handles, labels, frameon=False, loc=panel.legend_position)
+        for text in legend.get_texts():
+            text.set(**_font(spec.legend_font, spec.font_family))
 
 
 def render_figure(spec: PlotSpec, width_cm=16.0, height_cm=11.0, font_size=10.0) -> Figure:
@@ -145,7 +183,13 @@ def render_figure(spec: PlotSpec, width_cm=16.0, height_cm=11.0, font_size=10.0)
         FigureCanvasAgg(fig)
         for index, panel in enumerate(spec.panels):
             ax = fig.add_subplot(spec.rows(), max(spec.columns, 1), index + 1)
-            _draw_panel(fig, ax, panel, theme)
+            _draw_panel(fig, ax, panel, spec, theme)
+        tick_font = _font(spec.tick_font)
+        if tick_font:  # tick labels only exist once the figure has been laid out
+            fig.draw_without_rendering()
+            for ax in fig.axes:
+                for label in (*ax.get_xticklabels(which="both"), *ax.get_yticklabels(which="both")):
+                    label.set(**tick_font)
     return fig
 
 

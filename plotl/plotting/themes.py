@@ -1,11 +1,11 @@
 """Figure themes and style templates (a template is a figure's look without its data)."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from plotl.config import Settings
-from plotl.plotting.spec import PlotSpec
+from plotl.plotting.spec import FONT_ROLES, TICK_ROLES, PlotSpec, TextStyle, TickStyle
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,9 @@ def templates_dir() -> Path:
 def to_template(spec: PlotSpec) -> dict:
     return {
         "theme": spec.theme, "font_family": spec.font_family, "columns": spec.columns,
+        **{role: asdict(getattr(spec, role)) for role in FONT_ROLES},
         "panels": [{**{k: getattr(p, k) for k in _PANEL},
+                    **{role: asdict(getattr(p, role)) for role in TICK_ROLES},
                     "series": [{k: getattr(s, k) for k in _SERIES} for s in p.series]}
                    for p in spec.panels],
     }
@@ -52,6 +54,9 @@ def apply_template(spec: PlotSpec, template: dict) -> None:
     spec.theme = template.get("theme", spec.theme)
     spec.font_family = template.get("font_family", spec.font_family)
     spec.columns = template.get("columns", spec.columns)
+    for role in FONT_ROLES:
+        if role in template:
+            setattr(spec, role, TextStyle(**template[role]))
     panels = template.get("panels") or []
     for i, panel in enumerate(spec.panels):
         if not panels:
@@ -60,6 +65,9 @@ def apply_template(spec: PlotSpec, template: dict) -> None:
         for key in _PANEL:
             if key in source:
                 setattr(panel, key, source[key])
+        for role in TICK_ROLES:
+            if role in source:
+                setattr(panel, role, TickStyle(**source[role]))
         styles = source.get("series") or []
         for j, series in enumerate(panel.series):
             if not styles:

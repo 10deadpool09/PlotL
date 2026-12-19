@@ -48,7 +48,7 @@ class PluginAPI:
             return ops._result(f"{name} of {y_name}", f"{name} of {y_name}", x_label,
                                [(name, unit, xs, function(xs, ys))], data=(y_name, xs, ys))
 
-        self.add_operation(ops.Operation(name, "signal", "xy", run))
+        self.add_operation(ops.Operation(name, "signal", "xy", run, same_rows=True))
 
     def add_operation(self, operation):
         self._add(ops.OPERATIONS, operation.name, operation)
