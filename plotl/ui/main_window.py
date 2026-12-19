@@ -59,6 +59,7 @@ class MainWindow(QMainWindow):
         self.plugins = loaded_plugins or plugins.PluginAPI()
         self.api = Api(self)
         self.path: Path | None = None  # current project file
+        self.embedded = None  # set when editing a figure inside a document
         self._sheet_count = 0
         self._graph_count = 0
         self._restoring = False
@@ -156,6 +157,8 @@ class MainWindow(QMainWindow):
 
     def _update_title(self):
         name = self.path.name if self.path else "Untitled"
+        if self.embedded:
+            name = self.embedded.title
         star = "" if project.same(self.history.current, self.saved) else " *"
         self.setWindowTitle(f"{name}{star} - PlotL")
 
@@ -189,6 +192,8 @@ class MainWindow(QMainWindow):
         edit = bar.addMenu("&Edit")
         self._action(edit, "Undo", self.undo, "Ctrl+Z")
         self._action(edit, "Redo", self.redo, "Ctrl+Y")
+        edit.addSeparator()
+        self._action(edit, "Copy figure for Word/PowerPoint", self.copy_figure, "Ctrl+Shift+C")
 
         column = bar.addMenu("&Column")
         self.column_actions = [
@@ -318,8 +323,10 @@ class MainWindow(QMainWindow):
         if not self.dirty:
             return True
         buttons = QMessageBox.StandardButton
+        question = ("Update the figure in the document with your changes?" if self.embedded
+                    else "Save the changes to this project first?")
         answer = QMessageBox.question(
-            self, "PlotL", "Save the changes to this project first?",
+            self, "PlotL", question,
             buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save)
         if answer == buttons.Cancel:
             return False
@@ -348,13 +355,28 @@ class MainWindow(QMainWindow):
         self.saved = self.history.current
         self._update_title()
 
+    def open_embedded(self, embedded, document: project.Project):
+        """Edit the figure held by an embedded object; Save updates the document."""
+        document.sheets = document.all_sheets()  # show the data too
+        self._load(document, None)
+        self.embedded = embedded
+        self._update_title()
+
+    def _refuse_when_embedded(self) -> bool:
+        if self.embedded:
+            self.error("This window edits a figure in a document. Start PlotL normally "
+                       "to work on other projects.")
+        return self.embedded is not None
+
     def new_project(self):
-        if self._may_discard():
+        if not self._refuse_when_embedded() and self._may_discard():
             self._load(project.Project(), None)
             self.new_worksheet()
             self.mark_saved()
 
     def open_dialog(self):
+        if self._refuse_when_embedded():
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, "Open project", self.settings.last_dir, _PROJECT_FILTER)
         if path and self._may_discard():
@@ -372,6 +394,15 @@ class MainWindow(QMainWindow):
         return True
 
     def save_project(self) -> bool:
+        if self.embedded:
+            try:
+                self.embedded.update(self.project())
+            except (OSError, ValueError) as exc:
+                self.error(f"Could not update the document: {exc}")
+                return False
+            self.mark_saved()
+            self.statusBar().showMessage("Figure updated in the document", 8000)
+            return True
         if self.path is None:
             return self.save_project_as()
         try:
@@ -389,11 +420,43 @@ class MainWindow(QMainWindow):
             return False
         if not path.lower().endswith(project.SUFFIX):
             path += project.SUFFIX
+        if self.embedded:  # a copy on disk; the window stays tied to the document
+            try:
+                project.save(self.project(), path)
+            except (OSError, ValueError) as exc:
+                self.error(f"Could not save: {exc}")
+                return False
+            return True
         previous, self.path = self.path, Path(path)
         if not self.save_project():
             self.path = previous
             return False
         return True
+
+    # ---- OLE ----------------------------------------------------------
+    def copy_figure(self):
+        canvas = self.active_graph()
+        if not canvas:
+            return
+        try:
+            from plotl.ole import objects, registration
+            from plotl.ole.figure import Figure
+        except ImportError:
+            self.error("Copying to Word needs Windows and the comtypes package")
+            return
+        s = self.settings
+        graph = project.Graph(canvas.graph.title, canvas.spec)
+        try:
+            objects.copy_to_clipboard(Figure(
+                project.Project(graphs=[graph]), s.export_width_cm, s.export_height_cm,
+                s.export_font_size))
+        except (OSError, ValueError) as exc:
+            self.error(f"Could not copy the figure: {exc}")
+            return
+        message = "Figure copied with the data of its worksheets."
+        if not registration.is_registered():
+            message += " To edit it by double-click, run: python -m plotl --register-ole"
+        self.statusBar().showMessage(message, 15000)
 
     # ---- scripts, plugins, batch --------------------------------------
     def run_script(self, path: str | None = None):
@@ -714,3 +777,5 @@ class MainWindow(QMainWindow):
             return
         self.settings.save()
         super().closeEvent(event)
+        if self.embedded:
+            self.embedded.closed()

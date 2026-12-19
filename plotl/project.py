@@ -4,6 +4,7 @@ A ``.plotl`` file is a zip holding ``project.json``. It contains data and
 settings only, so opening one never runs code.
 """
 
+import io
 import json
 import os
 import zipfile
@@ -109,7 +110,7 @@ def _spec_from_dict(data: dict, sheets: list[Worksheet]) -> PlotSpec:
     return _build(PlotSpec, data, panels=panels)
 
 
-def save(project: Project, path) -> None:
+def dumps(project: Project) -> bytes:
     sheets = project.all_sheets()
     index = {sheet: i for i, sheet in enumerate(sheets)}
     data = {
@@ -119,10 +120,16 @@ def save(project: Project, path) -> None:
                    for g in project.graphs],
         "reports": [asdict_report(r) for r in project.reports],
     }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(_ENTRY, json.dumps(data))
+    return buffer.getvalue()
+
+
+def save(project: Project, path) -> None:
     path = Path(path)
     temporary = path.with_name(path.name + ".tmp")
-    with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(_ENTRY, json.dumps(data))
+    temporary.write_bytes(dumps(project))
     os.replace(temporary, path)  # a failed save never destroys the old file
 
 
@@ -131,8 +138,12 @@ def asdict_report(report: Report) -> dict:
 
 
 def load(path) -> Project:
+    return loads(Path(path).read_bytes())
+
+
+def loads(content: bytes) -> Project:
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
             data = json.loads(archive.read(_ENTRY).decode("utf-8"))
         if data["format"] > FORMAT:
             raise ValueError("The project was saved by a newer version of PlotL")

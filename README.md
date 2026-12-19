@@ -57,12 +57,35 @@ Run the tests with `python -m pytest`.
   entries (see `examples/plugins/`). Plugins have full access to your computer, so only
   install ones you trust.
 
+## Figures in Word and PowerPoint (OLE)
+
+Once per computer (and again if you move the PlotL folder or change Python):
+
+    python -m plotl --register-ole
+
+This writes entries for your user only (add `--dry-run` to list them without writing) and
+also makes `.plotl` files open in PlotL. `--unregister-ole` removes them.
+
+1. Click a graph, then Edit > Copy figure for Word/PowerPoint (Ctrl+Shift+C).
+2. Paste into the document (Ctrl+V).
+3. Double-click the figure to edit it in PlotL. Ctrl+S updates the document; closing the
+   window asks whether to update. Save the document itself as usual.
+
+- The document holds **all columns of every worksheet the graph uses**, not only the
+  plotted ones. Anyone you send the file to can read them.
+- The picture is the first graph, at the export width, height and font size set when
+  you copied it (Export figure sets them).
+- Editing needs PlotL registered on that computer. Elsewhere the picture still displays.
+- Not supported yet: editing inside the Word window, Insert > Object, linked figures.
+- Problems are logged in `%APPDATA%\PlotL\ole.log`.
+
 ## Layout
 
     plotl/core/      data model, formulas, import (no Qt)
     plotl/plotting/  plot spec, screen renderer, export renderer
     plotl/analysis/  fitting, signal processing, statistics (no Qt)
     plotl/*.py       projects and undo, scripting API, plugins, batch
+    plotl/ole/       Word/PowerPoint embedding (Windows)
     plotl/ui/        Qt windows and dialogs
     tests/
 
@@ -75,4 +98,5 @@ Run the tests with `python -m pytest`.
       dual Y, multi-panel, annotations, templates
 - [x] 5. Fitting, signal processing, statistics
 - [x] 6. Project files, undo/redo, scripting console, plugins, batch
-- [ ] 7. OLE stage 1, then stage 2
+- [x] 7a. OLE stage 1: paste into Word/PowerPoint, double-click to edit
+- [ ] 7b. OLE stage 2: in-place editing, live updates

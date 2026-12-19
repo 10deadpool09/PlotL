@@ -2,6 +2,9 @@
 
 python -m plotl [files...]               open data files or a .plotl project
 python -m plotl --run script.py [files]  run a script without any window
+python -m plotl --register-ole           register for Word/PowerPoint and .plotl files
+python -m plotl --unregister-ole         remove that registration
+(add --dry-run to --register-ole to only list what would be written)
 """
 
 import sys
@@ -37,6 +40,24 @@ def run_script(script: str, files: list[str]) -> None:
 
 
 def main():
+    arguments = {a.lower() for a in sys.argv[1:]}
+    if arguments & {"--ole", "-embedding", "/embedding"}:  # started by Windows for OLE
+        from plotl.ole import server
+
+        server.run()
+        return
+    if arguments & {"--register-ole", "--unregister-ole"}:
+        from plotl.ole import registration
+
+        if "--unregister-ole" in arguments:
+            registration.unregister()
+            print("PlotL registration removed.")
+        else:
+            print(registration.describe())
+            if "--dry-run" not in arguments:
+                registration.register()
+                print("\nRegistered.")
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "--run":
         if len(sys.argv) < 3:
             sys.exit("usage: python -m plotl --run script.py [files...]")
