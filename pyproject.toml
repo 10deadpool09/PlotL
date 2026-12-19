@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plotl"
+version = "0.1.0"
+description = "Local data analysis and graphing app"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7",
+    "pyqtgraph>=0.13",
+    "matplotlib>=3.8",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+]
+
+[project.optional-dependencies]
+analysis = ["scipy", "lmfit", "statsmodels"]  # build step 5
+dev = ["pytest"]
+
+[project.scripts]
+plotl = "plotl.app:main"
+
+[tool.setuptools.packages.find]
+include = ["plotl*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
