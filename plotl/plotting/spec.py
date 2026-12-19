@@ -12,7 +12,7 @@ import numpy as np
 from plotl.core.values import DATETIME, NUMERIC, TEXT
 from plotl.core.worksheet import Worksheet
 
-STYLES = ("line", "scatter", "line+symbol", "bar", "area", "histogram", "box")
+STYLES = ("line", "scatter", "line+symbol", "bar", "area", "histogram", "box", "band")
 MAP_STYLES = ("heatmap", "contour")
 SYMBOLS = ("circle", "square", "triangle", "diamond", "plus", "cross")
 COLORS = ("#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#17becf", "#000000")
@@ -40,6 +40,7 @@ class Series:
     columns: tuple = ()  # heatmap/contour from a matrix of Y columns
     levels: int = 10  # contour levels
     colormap: str = "viridis"
+    upper: str | None = None  # "band": y is the lower edge
 
 
 @dataclass
@@ -108,6 +109,7 @@ class Trace:
     bar_width: float = 0.0  # bar and histogram only
     box: dict | None = None  # q1, median, q3, low, high, outliers
     grid: tuple | None = None  # (x_edges, y_edges, z) for heatmap/contour
+    upper: np.ndarray | None = None  # upper edge of a band
 
 
 @dataclass
@@ -276,6 +278,10 @@ def resolve_panel(panel: Panel) -> Resolved:
                     errors[attr] = np.abs(_column_values(sheet, name, rows))[ok]
             trace = Trace(s, x[ok], _column_values(sheet, s.y, rows)[ok],
                           s.label or ycol.long_name or ycol.name, **errors)
+            if s.style == "band":
+                if not (s.upper and sheet.has_column(s.upper)):
+                    continue
+                trace.upper = _column_values(sheet, s.upper, rows)[ok]
             this_x_label = xcol.label() if xcol else "Row"
 
         if x_kind not in (None, kind):

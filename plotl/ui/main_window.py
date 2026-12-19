@@ -3,17 +3,20 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QFontDatabase, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QInputDialog, QMainWindow, QMdiArea, QMdiSubWindow, QMessageBox,
+    QFileDialog, QInputDialog, QMainWindow, QMdiArea, QMdiSubWindow, QMessageBox, QPlainTextEdit,
 )
 
+from plotl.analysis import Output
+from plotl.analysis.operations import OPERATIONS
 from plotl.config import Settings
 from plotl.core import importers
 from plotl.core.worksheet import Worksheet
 from plotl.plotting import export, themes
 from plotl.plotting.interactive import PlotCanvas
 from plotl.plotting.spec import PlotSpec, double_y, series_from_selection, stacked
+from plotl.ui.analysis_dialogs import FitDialog, OperationDialog
 from plotl.ui.dialogs import ColumnDialog, ExportDialog, ImportDialog
 from plotl.ui.plot_dialog import PlotDialog
 from plotl.ui.worksheet_view import WorksheetView
@@ -35,6 +38,9 @@ class _SubWindow(QMdiSubWindow):
             event.ignore()
             return
         widget = self.widget()
+        if isinstance(widget, QPlainTextEdit):  # a report: nothing to disconnect
+            super().closeEvent(event)
+            return
         sheets = ([widget.sheet] if isinstance(widget, WorksheetView)
                   else widget.spec.sheets())
         callback = (widget.model().refresh if isinstance(widget, WorksheetView)
@@ -111,6 +117,17 @@ class MainWindow(QMainWindow):
         self._action(plot, "Save style as template...", self.save_template)
         self._action(plot, "Apply template...", self.apply_template)
         self._action(plot, "Reset zoom", self.reset_zoom, "Ctrl+R")
+
+        analysis = bar.addMenu("&Analysis")
+        self._action(analysis, "Curve fit...", self.fit, "Ctrl+F")
+        analysis.addSeparator()
+        signal_menu = analysis.addMenu("Signal processing")
+        statistics_menu = analysis.addMenu("Statistics")
+        for name, op in OPERATIONS.items():
+            menu = signal_menu if op.group == "signal" else statistics_menu
+            self._action(menu, f"{name}...", lambda name=name: self.run_operation(name))
+        self._action(file, "Save report...", self.save_report)
+        file.insertAction(file.actions()[-4], file.actions()[-1])
 
         window = bar.addMenu("&Window")
         self._action(window, "Tile", self.mdi.tileSubWindows)
@@ -390,6 +407,58 @@ class MainWindow(QMainWindow):
     def reset_zoom(self):
         if canvas := self.active_graph():
             canvas.reset_zoom()
+
+    # ---- analysis -----------------------------------------------------
+    def _analyse(self, make_dialog):
+        view = self.active_sheet_view()
+        if not view:
+            return
+        selected = view.selected_columns() if len(view.selected_cells()) > 1 else []
+        try:
+            dialog = make_dialog(view.sheet, selected)
+        except ValueError as exc:
+            self.error(str(exc))
+            return
+        if dialog.exec():
+            self.show_output(dialog.output)
+
+    def fit(self):
+        self._analyse(lambda sheet, selected: FitDialog(sheet, selected, self))
+
+    def run_operation(self, name: str):
+        self._analyse(lambda sheet, selected:
+                      OperationDialog(OPERATIONS[name], sheet, selected, self))
+
+    def show_output(self, output: Output):
+        """Open the result sheet, graph and report of an analysis."""
+        if output.sheet is not None:
+            self.add_sheet(output.sheet)
+            self.dirty = True
+        if output.plot is not None:
+            self.add_graph(output.plot)
+        self.add_report(output.title, output.report)
+
+    def add_report(self, title: str, text: str) -> QPlainTextEdit:
+        box = QPlainTextEdit(text)
+        box.setReadOnly(True)
+        box.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        box.setFont(font)
+        self._show(_SubWindow(box, title), 640, 380)
+        return box
+
+    def save_report(self):
+        box = self._active(QPlainTextEdit)
+        if box is None:
+            self.error("Click a report window first")
+            return
+        path, _ = self._ask_save_path("Save report", "report.txt", "Text (*.txt)")
+        if not path:
+            return
+        try:
+            Path(path).write_text(box.toPlainText(), encoding="utf-8")
+        except OSError as exc:
+            self.error(f"Could not save: {exc}")
 
     # ---- closing ------------------------------------------------------
     def _confirm(self, message: str) -> bool:

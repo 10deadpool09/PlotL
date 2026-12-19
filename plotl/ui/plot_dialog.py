@@ -230,7 +230,8 @@ class PlotDialog(QDialog):
                        ("levels", "Contour levels", "int", (2, 100)),
                        ("width", "Contour width", "float", (0.1, 20))]
         else:
-            fields += [("style", "Style", "choice", STYLES),
+            styles = STYLES if series.style == "band" else tuple(x for x in STYLES if x != "band")
+            fields += [("style", "Style", "choice", styles),
                        ("color", "Color", "color", None),
                        ("width", "Line width", "float", (0.1, 20)),
                        ("symbol", "Symbol", "choice", SYMBOLS),

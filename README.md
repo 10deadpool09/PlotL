@@ -28,6 +28,16 @@ Run the tests with `python -m pytest`.
 - **Plot properties** (F6): titles, labels, ranges, log axes, legend, series style,
   annotations, theme, font and panels per row.
 - **Templates**: save a graph's style and apply it to another graph.
+- **Curve fit** (Ctrl+F): linear, polynomial, peak shapes, exponentials, power law,
+  sigmoid, sine, several peaks at once, or your own formula in `x`. Set starting values,
+  limits or fixed values, and weight by an error column. You get a report, a table of the
+  curve with its confidence band and residuals, and a graph.
+- **Analysis > Signal processing**: smoothing, baseline correction, peak finding, FFT,
+  frequency filters, interpolation, differentiation, integration.
+- **Analysis > Statistics**: descriptive statistics, t-tests, one- and two-way ANOVA,
+  correlation, normality and nonparametric tests.
+- Analysis results are new worksheets and reports; they do not update when the source
+  data changes. All analyses skip masked and filtered-out points.
 - **Export** (Ctrl+E, with a graph active): PNG, SVG or PDF at a chosen size.
 
 Projects cannot be saved yet: graphs are lost on exit. Keep worksheet data with
@@ -37,6 +47,7 @@ File > Save worksheet as CSV. There is no undo yet.
 
     plotl/core/      data model, formulas, import (no Qt)
     plotl/plotting/  plot spec, screen renderer, export renderer
+    plotl/analysis/  fitting, signal processing, statistics (no Qt)
     plotl/ui/        Qt windows and dialogs
     tests/
 
@@ -47,6 +58,6 @@ File > Save worksheet as CSV. There is no undo yet.
 - [x] 3. Line/scatter plotting, PNG/SVG/PDF export
 - [x] 4. Other plot types (bar, histogram, box, area, heatmap, contour), error bars,
       dual Y, multi-panel, annotations, templates
-- [ ] 5. Fitting, signal processing, statistics
+- [x] 5. Fitting, signal processing, statistics
 - [ ] 6. Project files, undo/redo, scripting console, plugins, batch
 - [ ] 7. OLE stage 1, then stage 2

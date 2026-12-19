@@ -83,6 +83,8 @@ class _PanelPainter:
             return self._box(trace, target, y_log)
         pen = pg.mkPen(s.color, width=s.width)
         x, y = _log(trace.x, self.x_log), _log(trace.y, y_log)
+        if s.style == "band":
+            return self._band(trace, target, x, y, _log(trace.upper, y_log))
 
         if s.style in ("bar", "histogram"):
             half = trace.bar_width / 2
@@ -117,6 +119,20 @@ class _PanelPainter:
             self.legend.addItem(graphics, html.escape(trace.label))
         if trace.yerr is not None or trace.xerr is not None:
             self._errors(trace, target, y_log)
+
+    def _band(self, trace, target, x, low, high):
+        ok = np.isfinite(x) & np.isfinite(low) & np.isfinite(high)
+        fill = pg.mkColor(trace.series.color)
+        fill.setAlphaF(0.2)
+        edge = pg.mkPen(None)
+        curves = [pg.PlotCurveItem(x[ok], v[ok], pen=edge) for v in (low, high)]
+        area = pg.FillBetweenItem(*curves, brush=fill)
+        for curve in curves:
+            self._add(target, curve)
+        self._add(target, area)
+        if self.legend is not None:
+            self.legend.addItem(pg.PlotDataItem(pen=pg.mkPen(fill, width=8)),
+                                html.escape(trace.label))
 
     def _errors(self, trace, target, y_log):
         x, y = _log(trace.x, self.x_log), _log(trace.y, y_log)

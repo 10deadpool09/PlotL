@@ -62,6 +62,9 @@ def _draw_trace(fig, ax, trace, scale, base):
         ax.bar(x, y - base, bottom=base, width=trace.bar_width * scale, color=s.color, label=trace.label,
                alpha=0.7 if s.style == "histogram" else 1.0,
                linewidth=0.5, edgecolor=s.color)
+    elif s.style == "band":
+        ax.fill_between(x, y, trace.upper, color=s.color, alpha=0.2, linewidth=0,
+                        label=trace.label)
     elif s.style == "area":
         ax.fill_between(x, y, base, color=s.color, alpha=0.3, linewidth=0)
         ax.plot(x, y, color=s.color, linewidth=s.width, label=trace.label)
