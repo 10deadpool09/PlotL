@@ -2,6 +2,13 @@
 
 Local data analysis and graphing app for Windows. Clean-room project.
 
+## Licence
+
+PlotL is free software under the GNU General Public License, version 3: see [LICENSE](LICENSE).
+You may use, change and share it under those terms; anyone you give it to gets the same
+rights. It includes a port of parts of [liborigin](https://github.com/SciDAVis/liborigin)
+(GPL version 2 or later), whose original code and notices are in `third_party/liborigin/`.
+
 ## Run
 
 Double-click `run.bat`, or:
@@ -117,9 +124,8 @@ The reader, `plotl/core/origin_opj.py`, is a Python port of parts of
 version in `UPSTREAM.txt`). To read more of the file, port the matching functions from there;
 each function in the Python file names its C++ original.
 
-**Licence:** liborigin is under the GNU General Public License (version 2 or later), so the
-port and the reference copy are too. If PlotL is published or shared with others, the whole
-program has to be offered under GPL-compatible terms.
+liborigin is under the GNU General Public License (version 2 or later), which is why PlotL
+as a whole is under the GPL (see Licence below).
 
 ## Figures in Word and PowerPoint (OLE)
 
