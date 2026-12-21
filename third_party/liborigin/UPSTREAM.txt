@@ -1,0 +1,17 @@
+Source:   https://github.com/SciDAVis/liborigin  (standalone liborigin, from SciDAVis)
+Commit:   89a525e6c2962899ee536d2dd1dcbbcde66eab37  (3 Dec 2026)
+Copied:   2026-12-21
+Licence:  GNU General Public License, see COPYING
+
+What is here
+------------
+liborigin_reference.cpp  The functions that plotl/core/origin_opj.py is ported from,
+                         copied unchanged with their line numbers noted.
+
+What is not here
+----------------
+The rest of liborigin (window, layer, curve and graph parsing, ~2000 further lines of
+OriginAnyParser.cpp, tree.hh, the build files). To port more, fetch the source from the URL
+above at the commit above.
+
+The Python port is a derivative work of this code and carries the same licence terms.

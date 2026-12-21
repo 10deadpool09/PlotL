@@ -73,6 +73,13 @@ class Api:
         self.host.add_sheet(sheet)
         return sheet
 
+    def import_origin(self, path) -> list[Worksheet]:
+        """All worksheets of an Origin .opj project (data only)."""
+        sheets, _ = importers.import_origin(path)
+        for sheet in sheets:
+            self.host.add_sheet(sheet)
+        return sheets
+
     # ---- graphs -------------------------------------------------------
     def plot(self, sheet: Worksheet, *ys: str, x: str | None = "A", style: str = "line",
              **panel) -> PlotSpec:

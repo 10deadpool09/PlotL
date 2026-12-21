@@ -8,12 +8,14 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from plotl.core import values
-from plotl.core.worksheet import Worksheet
+from plotl.core import origin_opj, values
+from plotl.core.worksheet import Worksheet, short_name
 
 EXCEL_SUFFIXES = {".xlsx", ".xlsm"}
+ORIGIN_SUFFIXES = {".opj", ".opju"}
 DELIMITERS = ("\t", ";", ",", "|", " ")  # " " means any run of whitespace
 
 
@@ -173,6 +175,8 @@ def import_file(path, options: ImportOptions | None = None) -> Worksheet:
     path = Path(path)
     options = options or ImportOptions()
     suffix = path.suffix.lower()
+    if suffix in ORIGIN_SUFFIXES:
+        raise ValueError("An Origin project holds several worksheets: use import_origin")
     if suffix == ".json":
         return _json_sheet(path)
     if suffix in EXCEL_SUFFIXES:
@@ -183,6 +187,40 @@ def import_file(path, options: ImportOptions | None = None) -> Worksheet:
     if not rows:
         raise ValueError("No data found in the file")
     return build_sheet(path.stem, rows, header)
+
+
+def import_origin(path) -> tuple[list[Worksheet], list[str]]:
+    """Every worksheet of an Origin .opj project, and notes about what was left out."""
+    project = origin_opj.read(path)
+    sheets = []
+    for book in project.books:
+        pages = book.sheets()
+        for number, columns in pages.items():
+            name = book.name if len(pages) == 1 else f"{book.name} sheet {number + 1}"
+            sheet = Worksheet(name, max((len(c.values) for c in columns), default=0))
+            with sheet.batch():
+                for index, column in enumerate(columns):
+                    sheet.add_column(*_origin_column(column.values),
+                                     "X" if index == 0 else "Y",
+                                     "" if column.name == short_name(index) else column.name)
+            sheets.append(sheet)
+    if not sheets:
+        raise ValueError("The project contains no worksheets with data")
+    notes = ["Origin's X/Y column roles were not read: the first column is X, the others Y."]
+    if project.skipped_matrices:
+        notes.append(f"{project.skipped_matrices} matrix sheet(s) were skipped.")
+    if project.skipped_functions:
+        notes.append(f"{project.skipped_functions} function(s) were skipped.")
+    notes.append("Dates and times come in as Origin's numbers, not as dates. "
+                 "Graphs and notes are not imported.")
+    return sheets, notes
+
+
+def _origin_column(data):
+    """(values, kind) for one Origin column: numbers, or text when any cell is text."""
+    if isinstance(data, np.ndarray) or not any(isinstance(v, str) for v in data):
+        return np.asarray(data, float), values.NUMERIC
+    return [v if isinstance(v, str) else values.format(v, values.NUMERIC) for v in data], values.TEXT
 
 
 def to_csv(sheet: Worksheet, path) -> None:

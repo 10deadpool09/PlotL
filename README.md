@@ -13,7 +13,8 @@ Run the tests with `python -m pytest`.
 
 ## Using it
 
-- **Import** (Ctrl+O): CSV, TXT/DAT/TSV, Excel (.xlsx/.xlsm), JSON. Delimiter, decimal
+- **Import** (Ctrl+O): CSV, TXT/DAT/TSV, Excel (.xlsx/.xlsm), JSON, and the worksheets
+  of Origin `.opj` projects (see below). Delimiter, decimal
   comma, title lines and name/unit header rows are detected, with a preview to override.
 - **Columns** (F4 or right-click a header): long name, unit, X/Y role, type, formula.
   Formulas use column letters and `i` (row number), e.g. `B / max(B)`.
@@ -97,6 +98,28 @@ Empty cells stay empty; whole-column functions skip them. `std` and `var` are sa
 `argsort`, `argmin` and `argmax` count from 0, while `i` counts from 1. Date columns count as
 seconds since 1970. NumPy functions that read files, reshape data or return several arrays
 are not offered. Plugins can add functions.
+
+## Origin projects (.opj)
+
+File > Import data (or `plotl.import_origin(path)` in the console) reads every worksheet of an
+Origin `.opj` project into PlotL worksheets, one per book or sheet.
+
+- **Read:** column names and values, text columns, empty cells.
+- **Not read:** graphs, notes, matrices, functions, and Origin's X/Y column roles, long names
+  and units (the first column becomes X, the rest Y). Dates come in as Origin's numbers.
+- **Not supported:** the newer `.opju` format. Export those worksheets to CSV or Excel.
+- **Status: experimental.** It is tested on files built from liborigin's documented layout,
+  not yet on a file written by Origin. Check the numbers against Origin before relying on them.
+
+The reader, `plotl/core/origin_opj.py`, is a Python port of parts of
+[liborigin](https://github.com/SciDAVis/liborigin). The C++ it comes from is kept in
+`third_party/liborigin/liborigin_reference.cpp` (with the licence and the exact upstream
+version in `UPSTREAM.txt`). To read more of the file, port the matching functions from there;
+each function in the Python file names its C++ original.
+
+**Licence:** liborigin is under the GNU General Public License (version 2 or later), so the
+port and the reference copy are too. If PlotL is published or shared with others, the whole
+program has to be offered under GPL-compatible terms.
 
 ## Figures in Word and PowerPoint (OLE)
 

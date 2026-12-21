@@ -29,7 +29,7 @@ from plotl.ui.plot_dialog import PlotDialog
 from plotl.ui.text_dialog import TextDialog
 from plotl.ui.worksheet_view import WorksheetView
 
-_FILE_FILTER = ("Data files (*.csv *.txt *.dat *.tsv *.asc *.xlsx *.xlsm *.json);;"
+_FILE_FILTER = ("Data files (*.csv *.txt *.dat *.tsv *.asc *.xlsx *.xlsm *.json *.opj);;"
                 "All files (*)")
 _PROJECT_FILTER = f"PlotL project (*{project.SUFFIX})"
 
@@ -523,6 +523,8 @@ class MainWindow(QMainWindow):
 
     def import_path(self, path, ask=False):
         path = Path(path)
+        if path.suffix.lower() in importers.ORIGIN_SUFFIXES:
+            return self.import_origin(path)
         try:
             if ask and path.suffix.lower() != ".json":
                 dialog = ImportDialog(path, self)
@@ -537,6 +539,18 @@ class MainWindow(QMainWindow):
         self.settings.last_dir = str(path.parent)
         self.add_sheet(sheet)
         self.statusBar().showMessage(f"Imported {path.name}: {sheet.n_rows} rows", 8000)
+
+    def import_origin(self, path: Path):
+        try:
+            sheets, notes = importers.import_origin(path)
+        except (OSError, ValueError) as exc:
+            self.error(f"Could not import {path.name}: {exc}")
+            return
+        self.settings.last_dir = str(path.parent)
+        for sheet in sheets:
+            self.add_sheet(sheet)
+        self.statusBar().showMessage(f"Imported {len(sheets)} worksheet(s) from {path.name}. "
+                                     + " ".join(notes), 30000)
 
     def _ask_save_path(self, title, name, filters):
         start = str(Path(self.settings.last_dir) / name)
