@@ -1,5 +1,7 @@
 """Registry entries for the current user only (HKEY_CURRENT_USER\\Software\\Classes)."""
 
+from __future__ import annotations
+
 import sys
 import winreg
 from pathlib import Path

@@ -1,5 +1,7 @@
 """Statistical tests on named samples. Each function returns report text."""
 
+from __future__ import annotations
+
 import warnings
 
 import numpy as np

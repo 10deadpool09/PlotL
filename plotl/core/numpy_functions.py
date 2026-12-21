@@ -5,6 +5,8 @@ Nothing here can touch files or run code: project files store formulas, and they
 are evaluated when a project is opened.
 """
 
+from __future__ import annotations
+
 import numpy as np
 
 _MAX_VALUES = 10_000_000  # stops a formula from exhausting memory

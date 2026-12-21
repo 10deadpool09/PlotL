@@ -4,6 +4,8 @@ A ``.plotl`` file is a zip holding ``project.json``. It contains data and
 settings only, so opening one never runs code.
 """
 
+from __future__ import annotations
+
 import io
 import json
 import os

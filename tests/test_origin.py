@@ -4,6 +4,8 @@ These show the port follows that layout and fails safely on damaged files. They 
 that a real Origin file matches: that needs a file written by Origin itself.
 """
 
+from __future__ import annotations
+
 import os
 import struct
 

@@ -1,5 +1,7 @@
 """Spreadsheet grid for one Worksheet."""
 
+from __future__ import annotations
+
 import json
 
 from PySide6.QtCore import QAbstractTableModel, QItemSelectionModel, QMimeData, QModelIndex, Qt

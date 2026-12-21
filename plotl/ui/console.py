@@ -1,5 +1,7 @@
 """Python console running inside the app."""
 
+from __future__ import annotations
+
 import codeop
 import contextlib
 import io

@@ -1,5 +1,7 @@
 """Run PlotL as the OLE server: Windows starts it when a figure is opened."""
 
+from __future__ import annotations
+
 import logging
 import sys
 

@@ -1,5 +1,7 @@
 """Fitting, signal processing and statistics. No Qt imports."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 import numpy as np

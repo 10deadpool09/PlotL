@@ -8,6 +8,8 @@
 Columns can be given by letter ("B") or by long name ("Sample A").
 """
 
+from __future__ import annotations
+
 from plotl import analysis, project
 from plotl.analysis import fitting
 from plotl.analysis.operations import OPERATIONS

@@ -4,6 +4,8 @@ Models are formula strings in ``x`` evaluated by the same safe evaluator as
 worksheet formulas; every other name in the formula is a fit parameter.
 """
 
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass
 

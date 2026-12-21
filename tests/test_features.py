@@ -1,5 +1,7 @@
 """Fonts, ticks, placed text, same-sheet results, copy/paste, NumPy formulas, dark mode."""
 
+from __future__ import annotations
+
 import os
 
 import numpy as np

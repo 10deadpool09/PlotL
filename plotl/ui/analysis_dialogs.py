@@ -4,6 +4,8 @@ Both dialogs run the computation when OK is pressed and stay open on errors, so
 the user can correct the input. The result is left in ``self.output``.
 """
 
+from __future__ import annotations
+
 from types import SimpleNamespace
 
 import numpy as np

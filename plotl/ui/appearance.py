@@ -3,6 +3,8 @@
 Graphs keep their own figure theme, so what is on screen is what gets exported.
 """
 
+from __future__ import annotations
+
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 

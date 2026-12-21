@@ -10,6 +10,8 @@ cannot save the old format, the script says so, and --csv exports every
 worksheet to CSV files instead (PlotL opens those).
 """
 
+from __future__ import annotations
+
 import argparse
 import sys
 from pathlib import Path

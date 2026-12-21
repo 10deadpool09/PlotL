@@ -4,6 +4,8 @@ A plugin is ordinary Python with full access to the computer, so only install
 ones you trust.
 """
 
+from __future__ import annotations
+
 import importlib.util
 import traceback
 from pathlib import Path

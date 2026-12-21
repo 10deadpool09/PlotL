@@ -4,6 +4,8 @@ Tick positions on linear axes come from matplotlib's locators, so the screen and
 the exported figure agree.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pyqtgraph as pg
 from matplotlib.ticker import MaxNLocator, MultipleLocator

@@ -1,5 +1,7 @@
 """Process many data files the same way: fit each one and/or export a figure."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 

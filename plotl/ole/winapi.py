@@ -4,6 +4,8 @@ Every function declares its argument types; without that, 64-bit handles get
 truncated.
 """
 
+from __future__ import annotations
+
 import ctypes
 from ctypes import HRESULT, POINTER, byref, c_int, c_size_t, c_void_p
 from ctypes.wintypes import BOOL, DWORD, LPCWSTR, RECT, SIZE, UINT, WORD

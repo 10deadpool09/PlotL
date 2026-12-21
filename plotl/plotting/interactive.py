@@ -5,6 +5,8 @@ axis is told to label it accordingly. That way every item type (bars, error
 bars, maps, annotations, the right-hand axis) behaves the same.
 """
 
+from __future__ import annotations
+
 import html
 
 import numpy as np

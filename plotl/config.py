@@ -1,5 +1,7 @@
 """User settings, stored as JSON in %APPDATA%\\PlotL."""
 
+from __future__ import annotations
+
 import json
 import os
 from dataclasses import asdict, dataclass, fields

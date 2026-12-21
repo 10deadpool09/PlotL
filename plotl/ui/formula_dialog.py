@@ -1,5 +1,7 @@
 """Create a calculated column, picking columns and functions from lists."""
 
+from __future__ import annotations
+
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMessageBox, QVBoxLayout,

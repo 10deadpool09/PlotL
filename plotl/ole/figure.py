@@ -1,5 +1,7 @@
 """The content of an embedded figure: a project plus the size it is drawn at."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import dataclass, field
 

@@ -1,5 +1,7 @@
 """Signal and spectrum processing on (x, y) data sorted by x."""
 
+from __future__ import annotations
+
 import numpy as np
 from scipy import integrate, interpolate, ndimage, signal, sparse
 from scipy.sparse.linalg import spsolve

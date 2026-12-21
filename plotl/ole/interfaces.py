@@ -4,6 +4,8 @@ Method order is the binary vtable order and must not change. Pointer arguments
 are declared as void pointers so reference counting stays explicit (see hold).
 """
 
+from __future__ import annotations
+
 from ctypes import HRESULT, POINTER, Structure, c_long, c_void_p, cast
 from ctypes.wintypes import BOOL, DWORD, HWND, LPCWSTR, SIZE, ULONG, WORD
 

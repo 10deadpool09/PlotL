@@ -5,6 +5,8 @@ to. A deleted name is never reused, so old references cannot silently rebind.
 All changes go through Worksheet methods, which recalculate and notify.
 """
 
+from __future__ import annotations
+
 from contextlib import contextmanager
 from dataclasses import dataclass
 

@@ -4,6 +4,8 @@ Each Operation declares its inputs and settings, so the UI builds one dialog for
 all of them and scripts can call ``run`` directly. Plugins can add entries.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Callable
 

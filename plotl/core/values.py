@@ -1,5 +1,7 @@
 """Conversion between cell text and typed column arrays."""
 
+from __future__ import annotations
+
 import re
 
 import numpy as np

@@ -3,6 +3,8 @@
 Methods take ``this`` so comtypes passes the raw COM arguments.
 """
 
+from __future__ import annotations
+
 import logging
 from ctypes import byref, c_void_p
 

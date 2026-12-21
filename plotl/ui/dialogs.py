@@ -1,5 +1,7 @@
 """Dialogs: import preview, column properties, export."""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 from PySide6.QtWidgets import (

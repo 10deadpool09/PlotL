@@ -1,5 +1,7 @@
 """Main window: an MDI workspace holding worksheet, graph and report windows."""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl

@@ -5,6 +5,8 @@ columns. ``resolve_panel`` turns the current data into plain arrays (bins, box
 statistics, grids), so both renderers draw exactly the same numbers.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field, replace
 
 import numpy as np

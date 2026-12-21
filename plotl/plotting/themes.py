@@ -1,5 +1,7 @@
 """Figure themes and style templates (a template is a figure's look without its data)."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path

@@ -1,5 +1,7 @@
 """OLE pieces that can be tested without touching the registry or clipboard."""
 
+from __future__ import annotations
+
 import ctypes
 import sys
 from ctypes import byref, c_void_p

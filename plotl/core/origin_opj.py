@@ -16,6 +16,8 @@ The file is a sequence of blocks: a 4-byte little-endian size, a newline, ``size
 data, a newline. A size of 0 ends a list.
 """
 
+from __future__ import annotations
+
 import re
 import struct
 from dataclasses import dataclass, field

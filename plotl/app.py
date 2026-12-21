@@ -7,6 +7,8 @@ python -m plotl --unregister-ole         remove that registration
 (add --dry-run to --register-ole to only list what would be written)
 """
 
+from __future__ import annotations
+
 import sys
 import traceback
 from pathlib import Path

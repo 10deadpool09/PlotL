@@ -4,6 +4,8 @@ Only the syntax handled in ``_eval`` is allowed; there is no ``eval()``, no
 attribute access and no indexing.
 """
 
+from __future__ import annotations
+
 import ast
 import operator
 import re

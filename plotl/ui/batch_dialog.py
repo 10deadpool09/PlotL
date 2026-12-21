@@ -1,5 +1,7 @@
 """Choose files and what to do with each of them."""
 
+from __future__ import annotations
+
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLineEdit, QListWidget, QPushButton, QSpinBox,
