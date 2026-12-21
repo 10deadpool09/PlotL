@@ -101,7 +101,7 @@ def build_sheet(name: str, rows: list[list[str]], header_rows: int) -> Worksheet
             unit = header[1][index].strip() if len(header) > 1 else ""
             if not unit and (match := _NAME_UNIT.match(long_name)):
                 long_name, unit = match.group(1), match.group(2)
-            kind, data = values.infer([r[index] for r in body])
+            kind, data = values.infer([r[index] for r in body], lenient=True)
             sheet.add_column(data, kind, "X" if index == 0 else "Y", long_name, unit)
     return sheet
 

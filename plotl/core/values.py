@@ -54,8 +54,32 @@ def format(value, kind: str) -> str:
     return text.rstrip("0").rstrip(".").removesuffix(" 00:00:00")
 
 
-def infer(texts) -> tuple[str, np.ndarray]:
-    """Pick the narrowest kind that holds every cell, and convert."""
+_THOUSANDS = re.compile(r"^[+-]?\d{1,3}(,\d{3}){2,}(\.\d+)?$|^[+-]?\d{1,3},\d{3}\.\d+$")
+MISSING_TOKENS = frozenset({"", "-", "--", "?", "n/a", "na", "n.a.", "nan", "null", "none",
+                            "missing", "#n/a", "#value!", "#div/0!"})
+
+
+def _lenient_numeric(texts):
+    """Numbers when most cells are numbers; stray text and placeholders become blank."""
+    out = empty(NUMERIC, len(texts))
+    good = bad = 0
+    for i, text in enumerate(texts):
+        if text.lower() in MISSING_TOKENS:
+            continue
+        try:
+            out[i] = parse(_THOUSANDS.sub(lambda m: m.group().replace(",", ""), text), NUMERIC)
+            good += 1
+        except (ValueError, OverflowError):
+            bad += 1
+    return out if good and good >= bad else None
+
+
+def infer(texts, lenient: bool = False) -> tuple[str, np.ndarray]:
+    """Pick the narrowest kind that holds every cell, and convert.
+
+    With lenient=True a column that is mostly numbers stays numeric: placeholders
+    such as n/a or - and stray text cells become blank instead of making it text.
+    """
     texts = ["" if t is None else str(t).strip() for t in texts]
     for kind in (NUMERIC, DATETIME):
         if kind == DATETIME and not any(texts):
@@ -67,6 +91,8 @@ def infer(texts) -> tuple[str, np.ndarray]:
         out = empty(kind, len(texts))
         out[:] = parsed
         return kind, out
+    if lenient and (out := _lenient_numeric(texts)) is not None:
+        return NUMERIC, out
     out = empty(TEXT, len(texts))
     out[:] = texts
     return TEXT, out

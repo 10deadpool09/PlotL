@@ -104,3 +104,15 @@ def test_import_excel_and_csv_round_trip(tmp_path):
     back = importers.import_file(out)
     assert back.columns[0].unit == "K" and back.n_rows == 2
     assert back.columns[1].values.tolist() == ["a", "b"]
+
+
+def test_mostly_numeric_columns_import_as_numeric():
+    lenient = lambda cells: values.infer(cells, lenient=True)
+    kind, data = lenient(["1", "2", "n/a", "-", "4"])
+    assert kind == values.NUMERIC and np.isnan(data[2]) and data[4] == 4
+    kind, data = lenient(["1,234.5", "2"])
+    assert kind == values.NUMERIC and data[0] == 1234.5
+    assert lenient(["1", "x", "y"])[0] == values.TEXT
+    assert lenient(["a", "b", "n/a"])[0] == values.TEXT
+    assert lenient(["2026-01-31", "2026-02-01"])[0] == values.DATETIME
+    assert values.infer(["1", "n/a"])[0] == values.TEXT  # typing in a cell stays strict

@@ -170,3 +170,7 @@ also makes `.plotl` files open in PlotL. `--unregister-ole` removes them.
 - [x] 6. Project files, undo/redo, scripting console, plugins, batch
 - [x] 7a. OLE stage 1: paste into Word/PowerPoint, double-click to edit
 - [ ] 7b. OLE stage 2: in-place editing, live updates
+
+## To do
+
+- [x] Treat all-number columns as numeric by default on import (CSV, Excel, text), instead of keeping them as text.
