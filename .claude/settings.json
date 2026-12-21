@@ -5,7 +5,9 @@
       "Bash(python -m pip list)",
       "Bash(git add *)",
       "Bash(git commit *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "WebFetch(domain:docs.originlab.com)",
+      "Bash(QT_QPA_PLATFORM=offscreen python -m pytest tests/test_tools.py -q)"
     ]
   }
 }
