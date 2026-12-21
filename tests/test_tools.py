@@ -139,3 +139,22 @@ class _Opener(FakeOrigin):
 
     def open(self, path):
         pass
+
+
+class _DatasetPlot(FakePlot):
+    """What real Origin gives: lt_range is the plot's own address, the data set is separate."""
+
+    def __init__(self, dataset, type_=202):
+        super().__init__("[Graph1]1!1", type_, (0, 128, 0))
+        self.obj = type("Obj", (), {"GetDatasetName": lambda _self: dataset})()
+
+
+def test_plots_found_by_data_set_name():
+    tool = load("convert_opju_to_plotl")
+    plots = [_DatasetPlot("Book1_B"), _DatasetPlot("Book1_C"), _DatasetPlot("Nothing_Z")]
+    notes = []
+    description = tool.extract(FakeOrigin(plots), notes)
+    document, notes = tool.build_project(description)
+    series = document.graphs[0].spec.panels[0].series
+    assert [(s.x, s.y) for s in series] == [("A", "B"), ("A", "C")]
+    assert any("Nothing_Z" in n for n in notes)

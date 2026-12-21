@@ -58,6 +58,36 @@ def _try(notes: list[str], what: str, function, default=None):
         return default
 
 
+# Origin column designations (LabTalk column "type" numbers) -> PlotL roles
+_DESIGNATIONS = {0: "Y", 2: "yEr", 3: "X", 5: "Z", 6: "xEr"}
+
+
+def _short_name(wks, index: int) -> str:
+    """Origin's own column name (A, B, ... or a renamed one); empty when unreadable."""
+    try:
+        return str(wks.obj.Columns(index).GetName())
+    except Exception:
+        return ""
+
+
+def _designation(wks, index: int) -> str:
+    """PlotL role from Origin's column designation; empty when unreadable."""
+    for prop in ("type", "Type"):
+        try:
+            return _DESIGNATIONS.get(int(wks.obj.Columns(index).GetNumProp(prop)), "")
+        except Exception:
+            continue
+    return ""
+
+
+def _dataset_name(plot) -> str:
+    """Name of the data set a plot draws, e.g. Book1_B."""
+    try:
+        return str(plot.obj.GetDatasetName())
+    except Exception:
+        return ""
+
+
 def extract(op, notes: list[str]) -> dict:
     """Read every workbook and graph of the open project into plain data."""
     if not hasattr(op, "pages"):
@@ -76,6 +106,8 @@ def extract(op, notes: list[str]) -> dict:
                     "long_name": (long_names[index] if index < len(long_names) else "") or "",
                     "unit": (units[index] if index < len(units) else "") or "",
                     "values": frame.iloc[:, index].tolist(),
+                    "short": _short_name(wks, index),
+                    "role": _designation(wks, index),
                 })
             sheets.append({"book": page.name, "sheet": wks.name, "columns": columns})
     graphs = []
@@ -97,6 +129,7 @@ def extract(op, notes: list[str]) -> dict:
             for plot in _try(notes, f"plots of {page.name}", layer.plot_list, []):
                 info["plots"].append({
                     "range": _try(notes, f"data range of a plot in {page.name}", plot.lt_range, ""),
+                    "dataset": _dataset_name(plot),
                     "type": _try(notes, f"plot type in {page.name}", lambda: plot.get_int("type")),
                     "color": _try(notes, f"colour in {page.name}", lambda: plot.color),
                     "symbol_size": _try(notes, f"symbol size in {page.name}",
@@ -140,8 +173,8 @@ def build_sheets(description: dict) -> tuple[list[Worksheet], dict]:
         with sheet.batch():
             for index, column in enumerate(entry["columns"]):
                 kind, data = _typed(column["values"])
-                col = sheet.add_column(data, kind, "X" if index == 0 else "Y",
-                                       column["long_name"], column["unit"])
+                role = column.get("role") or ("X" if index == 0 else "Y")
+                col = sheet.add_column(data, kind, role, column["long_name"], column["unit"])
                 names.append(col.name)
         sheets.append(sheet)
         lookup[(entry["book"], entry["sheet"])] = (sheet, names, entry["columns"])
@@ -175,35 +208,66 @@ def _hex(color) -> str | None:
     return None
 
 
+def _find_dataset(dataset: str, lookup: dict):
+    """(lookup key, column position) for an Origin data set name such as Book1_B."""
+    wanted = dataset.strip().lower()
+    for key, (sheet, names, columns) in lookup.items():
+        book, sheet_name = key
+        for position, column in enumerate(columns):
+            short = column.get("short") or short_origin_letters(position)
+            if wanted in (f"{book}_{short}".lower(), f"{book}_{sheet_name}_{short}".lower()):
+                return key, position
+    return None
+
+
+def short_origin_letters(position: int) -> str:
+    """Origin's default column names: A..Z, AA, AB, ..."""
+    text, number = "", position + 1
+    while number:
+        number, rest = divmod(number - 1, 26)
+        text = chr(65 + rest) + text
+    return text
+
+
+def _x_for(y: int, columns: list[dict]) -> int | None:
+    """The X column of a Y column: the nearest X-designated column to its left."""
+    for position in range(y - 1, -1, -1):
+        if columns[position].get("role") == "X":
+            return position
+    return 0 if y > 0 else None
+
+
 def build_series(plot: dict, lookup: dict, index: int, where: str, notes: list[str]):
-    match = _RANGE.match(plot.get("range") or "")
-    if not match:
-        notes.append(f"{where}: plot {index + 1} has no readable data range "
-                     f"({plot.get('range')!r}); skipped")
-        return None
-    key = (match["book"], match["sheet"])
-    if key not in lookup:
-        sheets_of_book = [k for k in lookup if k[0] == match["book"]]
-        key = sheets_of_book[0] if len(sheets_of_book) == 1 else key
-    if key not in lookup:
-        notes.append(f"{where}: plot {index + 1} uses {match['book']}/{match['sheet']}, "
-                     "which was not found; skipped")
-        return None
-    sheet, names, columns = lookup[key]
-    inner = match["cols"]
-    inner = inner[inner.find("(") + 1: inner.rfind(")")] if "(" in inner else inner
-    tokens = [t for t in re.split(r"[,\s]+", inner) if t]
-    positions = [_column_index(t, columns) for t in tokens]
-    if not positions or None in positions or len(positions) > 3:
-        notes.append(f"{where}: plot {index + 1} range {plot['range']!r} not understood; skipped")
-        return None
-    if len(positions) == 1:
-        x, y, err = None, positions[0], None  # a single column is plotted against row number
+    dataset = plot.get("dataset") or ""
+    found = _find_dataset(dataset, lookup) if dataset else None
+    if found:
+        key, y = found
+        sheet, names, columns = lookup[key]
+        x = _x_for(y, columns)
+        err = y + 1 if y + 1 < len(columns) and columns[y + 1].get("role") == "yEr" else None
     else:
-        x, y, err = positions[0], positions[1], positions[2] if len(positions) == 3 else None
-    if len(positions) == 3:
-        notes.append(f"{where}: plot {index + 1} has three columns; the third is used as "
-                     "Y error (check)")
+        match = _RANGE.match(plot.get("range") or "")
+        key = (match["book"], match["sheet"]) if match else None
+        if key and key not in lookup:
+            of_book = [k for k in lookup if k[0] == key[0]]
+            key = of_book[0] if len(of_book) == 1 else key
+        if not match or key not in lookup:
+            notes.append(f"{where}: plot {index + 1} skipped, its data could not be found "
+                         f"(data set {dataset!r}, range {plot.get('range')!r})")
+            return None
+        sheet, names, columns = lookup[key]
+        inner = match["cols"]
+        inner = inner[inner.find("(") + 1: inner.rfind(")")] if "(" in inner else inner
+        tokens = [t for t in re.split(r"[,\s]+", inner) if t]
+        positions = [_column_index(t, columns) for t in tokens]
+        if not positions or None in positions or len(positions) > 3:
+            notes.append(f"{where}: plot {index + 1} skipped, its data could not be found "
+                         f"(data set {dataset!r}, range {plot.get('range')!r})")
+            return None
+        if len(positions) == 1:
+            x, y, err = None, positions[0], None
+        else:
+            x, y, err = positions[0], positions[1], positions[2] if len(positions) == 3 else None
     code = plot.get("type")
     style = PLOT_TYPES.get(code, "line+symbol")
     if code not in PLOT_TYPES:
@@ -283,6 +347,12 @@ def convert(op, source: Path, out_dir: Path) -> str:
     document, all_notes = build_project(description)
     target = free_path(out_dir / (source.stem + ".plotl"))
     project.save(document, target)
+    try:
+        project.load(target)  # prove the file opens again
+    except Exception as error:
+        import traceback
+        return f"failed: {target} was written but cannot be loaded back: {error}\n" + \
+            traceback.format_exc()
     return (f"ok: {target} ({len(document.sheets)} sheets, {len(document.graphs)} graphs, "
             f"{len(all_notes)} notes)")
 
